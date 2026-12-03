@@ -24,6 +24,9 @@ public struct FeedDetailView: View {
     @State private var didScrollToInitialComments = false
     @State private var currentSafeAreaBottom: CGFloat = 0
     @State private var expandedSafeAreaBottom: CGFloat = 0
+    @State private var isTabBarMinimized = false
+    @State private var scrollDownAccumulated: CGFloat = 0
+    @State private var scrollUpAccumulated: CGFloat = 0
 
     private enum EngagementSelection: Identifiable {
         case likes(String)
@@ -476,7 +479,7 @@ public struct FeedDetailView: View {
             .listSectionSeparator(.hidden)
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top
-            } action: { _, offset in
+            } action: { oldOffset, offset in
                 if offset > 16, !viewModel.didCheckScrollDetail {
                     Task { await viewModel.checkDetailConsistencyOnScrollIfNeeded(appState: appState) }
                 }
@@ -484,6 +487,27 @@ public struct FeedDetailView: View {
                     withAnimation(.snappy(duration: 0.22)) { showCollapsedNavToolbar = true }
                 } else if showCollapsedNavToolbar && offset < 36 {
                     withAnimation(.snappy(duration: 0.22)) { showCollapsedNavToolbar = false }
+                }
+
+                let delta = offset - oldOffset
+                if offset <= 12 {
+                    scrollDownAccumulated = 0
+                    scrollUpAccumulated = 0
+                    if isTabBarMinimized {
+                        isTabBarMinimized = false
+                    }
+                } else if delta > 0.5 && offset > 32 {
+                    scrollDownAccumulated += delta
+                    scrollUpAccumulated = 0
+                    if !isTabBarMinimized && scrollDownAccumulated > 18 {
+                        isTabBarMinimized = true
+                    }
+                } else if delta < -0.5 {
+                    scrollUpAccumulated += -delta
+                    scrollDownAccumulated = 0
+                    if isTabBarMinimized && scrollUpAccumulated > 16 {
+                        isTabBarMinimized = false
+                    }
                 }
             }
             .onChange(of: scrollToTopTrigger) { _, _ in
@@ -514,12 +538,15 @@ public struct FeedDetailView: View {
             if newBottom > expandedSafeAreaBottom {
                 expandedSafeAreaBottom = newBottom
             }
+            if expandedSafeAreaBottom > 0 && newBottom < expandedSafeAreaBottom - 6 {
+                isTabBarMinimized = true
+            }
         }
-        .overlay(alignment: .bottomTrailing) {
-            let isTabBarMinimized = expandedSafeAreaBottom > 0 && currentSafeAreaBottom < expandedSafeAreaBottom - 8
+        .overlay {
             let windowBottom = Self.activeWindowBottomSafeArea
             let minimizedBottomMargin = windowBottom > 0 ? max(12, windowBottom - 13) : 12
-            let resolvedBottomPadding = isTabBarMinimized ? minimizedBottomMargin : (currentSafeAreaBottom + 12)
+            let expandedAnchorBottom = max(expandedSafeAreaBottom, currentSafeAreaBottom) + 12
+            let resolvedBottomPadding = isTabBarMinimized ? minimizedBottomMargin : expandedAnchorBottom
 
             VStack {
                 Spacer()

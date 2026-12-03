@@ -11,7 +11,6 @@ public struct HomeView: View {
     @State private var didAttemptInitialTabResync = false
     @State private var showTabEditor = false
     @State private var fabState = HomeFabState()
-    @State private var savedScrollOffsetsByTab: [String: CGFloat] = [:]
     @State private var currentSafeAreaBottom: CGFloat = 0
     @State private var lastRootBottomInset: CGFloat = 0
     @State private var isHoldingTabInsetForReturn = false
@@ -268,7 +267,6 @@ public struct HomeView: View {
                 }
             }
             .onChange(of: appState.homeDoubleTapTrigger) { _, _ in
-                savedScrollOffsetsByTab[pageID(for: activeDisplayTab)] = 0
                 withAnimation(.snappy) {
                     if case .builtin(.follow) = activeDisplayTab {
                         proxy.scrollTo("follow-top-\(followViewModel.segment.rawValue)", anchor: .top)
@@ -301,7 +299,7 @@ public struct HomeView: View {
     ) -> some View {
         ScrollViewReader { horizontalProxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 0) {
+                HStack(spacing: 0) {
                     ForEach(Array(displayTabs.enumerated()), id: \.element) { tabIdx, dTab in
                         homePagerSlot(
                             tabIdx: tabIdx,
@@ -399,7 +397,6 @@ public struct HomeView: View {
                 selectedDisplayTab = tab
             },
             onReselect: { tab in
-                savedScrollOffsetsByTab[tab.id] = 0
                 withAnimation(.snappy) {
                     proxy.scrollTo("home-top-\(tab.id)", anchor: .top)
                     fabState.expandForScrollToTop(pageID: tab.id)
@@ -412,11 +409,7 @@ public struct HomeView: View {
     private func tabContent(for tab: HomeTabType, activeDisplayTab: HomeDisplayTab) -> some View {
         if tab == .follow {
             let activeSeg = followViewModel.segment
-            FollowSegmentPageView(
-                viewModel: followViewModel,
-                seg: activeSeg,
-                isActivePage: HomeDisplayTab.builtin(.follow) == activeDisplayTab
-            ) { oldOffset, newOffset in
+            FollowSegmentPageView(viewModel: followViewModel, seg: activeSeg) { oldOffset, newOffset in
                 fabState.recordScroll(
                     pageID: "follow-\(activeSeg.rawValue)",
                     oldOffset: oldOffset,
@@ -429,11 +422,9 @@ public struct HomeView: View {
             let isLoading = viewModel.loadingTabs.contains(tab)
             let hasLoaded = viewModel.loadedTabs.contains(tab)
 
-            let tabKey = HomeDisplayTab.builtin(tab).id
-            let isCurrentTab = HomeDisplayTab.builtin(tab) == activeDisplayTab
             ScrollView {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 0).id("home-top-\(tabKey)")
+                    Color.clear.frame(height: 0).id("home-top-\(HomeDisplayTab.builtin(tab).id)")
                     LazyVStack(spacing: 10) {
                         if (!hasLoaded || isLoading) && rows.isEmpty {
                             ProgressView()
@@ -475,27 +466,15 @@ public struct HomeView: View {
                     }
                     .padding(.bottom, 16)
                 }
-                .background {
-                    ActiveContentScrollViewBinder(
-                        isActive: isCurrentTab,
-                        tabKey: tabKey,
-                        savedOffset: savedScrollOffsetsByTab[tabKey] ?? 0
-                    )
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-                }
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top
             } action: { oldOffset, newOffset in
-                if isCurrentTab && newOffset >= 0 {
-                    savedScrollOffsetsByTab[tabKey] = newOffset
-                }
                 fabState.recordScroll(
-                    pageID: tabKey,
+                    pageID: HomeDisplayTab.builtin(tab).id,
                     oldOffset: oldOffset,
                     newOffset: newOffset,
-                    isActivePage: isCurrentTab
+                    isActivePage: HomeDisplayTab.builtin(tab) == activeDisplayTab
                 )
             }
             .refreshable {
@@ -510,11 +489,9 @@ public struct HomeView: View {
         let isLoading = viewModel.loadingServerTabIDs.contains(tab.id)
         let errorMessage = viewModel.errorByServerTabID[tab.id]
 
-        let tabKey = HomeDisplayTab.server(tab).id
-        let isCurrentTab = HomeDisplayTab.server(tab) == activeDisplayTab
         ScrollView {
             VStack(spacing: 0) {
-                Color.clear.frame(height: 0).id("home-top-\(tabKey)")
+                Color.clear.frame(height: 0).id("home-top-\(HomeDisplayTab.server(tab).id)")
                 LazyVStack(spacing: 10) {
                     if isLoading && rows.isEmpty {
                         ProgressView()
@@ -555,27 +532,15 @@ public struct HomeView: View {
                 }
                 .padding(.bottom, 16)
             }
-            .background {
-                ActiveContentScrollViewBinder(
-                    isActive: isCurrentTab,
-                    tabKey: tabKey,
-                    savedOffset: savedScrollOffsetsByTab[tabKey] ?? 0
-                )
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
-            }
         }
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             geo.contentOffset.y + geo.contentInsets.top
         } action: { oldOffset, newOffset in
-            if isCurrentTab && newOffset >= 0 {
-                savedScrollOffsetsByTab[tabKey] = newOffset
-            }
             fabState.recordScroll(
-                pageID: tabKey,
+                pageID: HomeDisplayTab.server(tab).id,
                 oldOffset: oldOffset,
                 newOffset: newOffset,
-                isActivePage: isCurrentTab
+                isActivePage: HomeDisplayTab.server(tab) == activeDisplayTab
             )
         }
         .refreshable {
@@ -966,122 +931,5 @@ private struct HomePublishFAB: View {
         .contentShape(Capsule())
         .zIndex(50)
         .animation(.snappy(duration: 0.24), value: fabState.isCollapsed)
-    }
-}
-
-/// Binds the active vertical UIScrollView to its NavigationStack child UIViewController's
-/// `setContentScrollView(_:for: .bottom)` so iOS 26 `.tabBarMinimizeBehavior(.onScrollDown)`
-/// never locks onto an inactive neighbor ScrollView, and restores saved vertical offset on re-mount.
-struct ActiveContentScrollViewBinder: UIViewControllerRepresentable {
-    let isActive: Bool
-    let tabKey: String?
-    let savedOffset: CGFloat
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    func makeUIViewController(context: Context) -> BinderViewController {
-        let controller = BinderViewController()
-        controller.onLayoutOrAppear = { [weak coordinator = context.coordinator, weak controller] in
-            guard let controller else { return }
-            coordinator?.sync(from: controller, isActive: isActive, tabKey: tabKey, savedOffset: savedOffset)
-        }
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: BinderViewController, context: Context) {
-        uiViewController.onLayoutOrAppear = { [weak coordinator = context.coordinator, weak uiViewController] in
-            guard let uiViewController else { return }
-            coordinator?.sync(from: uiViewController, isActive: isActive, tabKey: tabKey, savedOffset: savedOffset)
-        }
-        context.coordinator.sync(from: uiViewController, isActive: isActive, tabKey: tabKey, savedOffset: savedOffset)
-    }
-
-    @MainActor
-    final class Coordinator {
-        private var restoredTabKey: String?
-
-        func sync(from vc: UIViewController, isActive: Bool, tabKey: String?, savedOffset: CGFloat) {
-            guard let scrollView = enclosingVerticalScrollView(for: vc.view) else { return }
-            scrollView.scrollsToTop = isActive
-
-            if isActive, let navChild = enclosingNavigationChild(for: vc) {
-                if navChild.contentScrollView(for: .bottom) !== scrollView {
-                    navChild.setContentScrollView(scrollView, for: .bottom)
-                }
-            }
-
-            if let tabKey, restoredTabKey != tabKey, savedOffset > 2 {
-                attemptRestoreOffset(on: scrollView, tabKey: tabKey, savedOffset: savedOffset)
-            } else if restoredTabKey == nil, let tabKey {
-                restoredTabKey = tabKey
-            }
-        }
-
-        private func attemptRestoreOffset(on scrollView: UIScrollView, tabKey: String, savedOffset: CGFloat) {
-            let maxOffset = scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
-            if scrollView.bounds.height > 10 && maxOffset > 20 {
-                let targetY = min(savedOffset - scrollView.adjustedContentInset.top, maxOffset)
-                restoredTabKey = tabKey
-                if abs(scrollView.contentOffset.y - targetY) > 1 {
-                    scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
-                }
-            } else {
-                DispatchQueue.main.async { [weak self, weak scrollView] in
-                    guard let self, let scrollView, self.restoredTabKey != tabKey else { return }
-                    let retryMax = scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
-                    if scrollView.bounds.height > 10 && retryMax > 20 {
-                        let targetY = min(savedOffset - scrollView.adjustedContentInset.top, retryMax)
-                        self.restoredTabKey = tabKey
-                        if abs(scrollView.contentOffset.y - targetY) > 1 {
-                            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
-                        }
-                    }
-                }
-            }
-        }
-
-        private func enclosingVerticalScrollView(for view: UIView?) -> UIScrollView? {
-            var current = view?.superview
-            while let candidate = current {
-                if let sv = candidate as? UIScrollView {
-                    return sv
-                }
-                current = candidate.superview
-            }
-            return nil
-        }
-
-        private func enclosingNavigationChild(for vc: UIViewController) -> UIViewController? {
-            var current: UIViewController? = vc
-            while let candidate = current {
-                if candidate.parent is UINavigationController {
-                    return candidate
-                }
-                current = candidate.parent
-            }
-            return nil
-        }
-    }
-
-    final class BinderViewController: UIViewController {
-        var onLayoutOrAppear: (@MainActor () -> Void)?
-
-        override func viewDidLoad() {
-            super.viewDidLoad()
-            view.backgroundColor = .clear
-            view.isUserInteractionEnabled = false
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            onLayoutOrAppear?()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            onLayoutOrAppear?()
-        }
     }
 }
