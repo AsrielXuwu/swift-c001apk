@@ -90,15 +90,18 @@ public struct FollowSegmentPageView: View {
     @Environment(AppState.self) private var appState
     let viewModel: FollowViewModel
     let seg: FollowSegment
+    var isActivePage: Bool = true
     var onScrollDelta: ((CGFloat, CGFloat) -> Void)? = nil
 
     public init(
         viewModel: FollowViewModel,
         seg: FollowSegment,
+        isActivePage: Bool = true,
         onScrollDelta: ((CGFloat, CGFloat) -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.seg = seg
+        self.isActivePage = isActivePage
         self.onScrollDelta = onScrollDelta
     }
 
@@ -173,6 +176,11 @@ public struct FollowSegmentPageView: View {
                     }
                     .padding(.top, 2)
                     .padding(.bottom, 16)
+                }
+                .background {
+                    ActiveContentScrollViewBinder(isActive: isActivePage)
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
                 }
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in

@@ -409,7 +409,11 @@ public struct HomeView: View {
     private func tabContent(for tab: HomeTabType, activeDisplayTab: HomeDisplayTab) -> some View {
         if tab == .follow {
             let activeSeg = followViewModel.segment
-            FollowSegmentPageView(viewModel: followViewModel, seg: activeSeg) { oldOffset, newOffset in
+            FollowSegmentPageView(
+                viewModel: followViewModel,
+                seg: activeSeg,
+                isActivePage: HomeDisplayTab.builtin(.follow) == activeDisplayTab
+            ) { oldOffset, newOffset in
                 fabState.recordScroll(
                     pageID: "follow-\(activeSeg.rawValue)",
                     oldOffset: oldOffset,
@@ -465,6 +469,13 @@ public struct HomeView: View {
                         }
                     }
                     .padding(.bottom, 16)
+                }
+                .background {
+                    ActiveContentScrollViewBinder(
+                        isActive: HomeDisplayTab.builtin(tab) == activeDisplayTab
+                    )
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
                 }
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
@@ -531,6 +542,13 @@ public struct HomeView: View {
                     }
                 }
                 .padding(.bottom, 16)
+            }
+            .background {
+                ActiveContentScrollViewBinder(
+                    isActive: HomeDisplayTab.server(tab) == activeDisplayTab
+                )
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
             }
         }
         .onScrollGeometryChange(for: CGFloat.self) { geo in
@@ -931,5 +949,88 @@ private struct HomePublishFAB: View {
         .contentShape(Capsule())
         .zIndex(50)
         .animation(.snappy(duration: 0.24), value: fabState.isCollapsed)
+    }
+}
+
+/// Explicitly binds the active vertical UIScrollView to its NavigationStack child UIViewController's
+/// `setContentScrollView(_:for: .bottom)` while keeping `HStack(spacing: 0)` intact.
+struct ActiveContentScrollViewBinder: UIViewControllerRepresentable {
+    let isActive: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIViewController(context: Context) -> BinderViewController {
+        let controller = BinderViewController()
+        controller.onLayoutOrAppear = { [weak coordinator = context.coordinator, weak controller] in
+            guard let controller else { return }
+            coordinator?.sync(from: controller, isActive: isActive)
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: BinderViewController, context: Context) {
+        uiViewController.onLayoutOrAppear = { [weak coordinator = context.coordinator, weak uiViewController] in
+            guard let uiViewController else { return }
+            coordinator?.sync(from: uiViewController, isActive: isActive)
+        }
+        context.coordinator.sync(from: uiViewController, isActive: isActive)
+    }
+
+    @MainActor
+    final class Coordinator {
+        func sync(from vc: UIViewController, isActive: Bool) {
+            guard let scrollView = enclosingVerticalScrollView(for: vc.view) else { return }
+            scrollView.scrollsToTop = isActive
+
+            if isActive, let navChild = enclosingNavigationChild(for: vc) {
+                if navChild.contentScrollView(for: .bottom) !== scrollView {
+                    navChild.setContentScrollView(scrollView, for: .bottom)
+                }
+            }
+        }
+
+        private func enclosingVerticalScrollView(for view: UIView?) -> UIScrollView? {
+            var current = view?.superview
+            while let candidate = current {
+                if let sv = candidate as? UIScrollView {
+                    return sv
+                }
+                current = candidate.superview
+            }
+            return nil
+        }
+
+        private func enclosingNavigationChild(for vc: UIViewController) -> UIViewController? {
+            var current: UIViewController? = vc
+            while let candidate = current {
+                if candidate.parent is UINavigationController {
+                    return candidate
+                }
+                current = candidate.parent
+            }
+            return nil
+        }
+    }
+
+    final class BinderViewController: UIViewController {
+        var onLayoutOrAppear: (@MainActor () -> Void)?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            onLayoutOrAppear?()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            onLayoutOrAppear?()
+        }
     }
 }
