@@ -1202,6 +1202,14 @@ public final class AppState {
         currentActiveNavigationPath().last
     }
 
+    public func isTabBarHidden(for tab: RootTab) -> Bool {
+        hiddenTabBarTab == tab && hiddenTabBarSeed != nil
+    }
+
+    public var previousRouteBeforeTop: AppRoute? {
+        currentActiveNavigationPath().dropLast().last
+    }
+
     public func setTabBarHidden(seed: String, tab: RootTab) {
         if hiddenTabBarTab == tab && hiddenTabBarSeed == seed { return }
         hiddenTabBarTab = tab

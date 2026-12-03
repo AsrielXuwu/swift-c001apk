@@ -43,42 +43,11 @@ public struct HomeView: View {
         let activeDisplayIndex = displayTabs.firstIndex(of: activeDisplayTab) ?? 0
 
         ScrollViewReader { proxy in
-            ScrollViewReader { horizontalProxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(Array(displayTabs.enumerated()), id: \.element) { tabIdx, dTab in
-                            Group {
-                                if abs(tabIdx - activeDisplayIndex) <= 1 {
-                                    switch dTab {
-                                    case let .builtin(tab):
-                                        tabContent(for: tab, activeDisplayTab: activeDisplayTab)
-                                    case let .server(sTab):
-                                        serverTabContent(for: sTab, activeDisplayTab: activeDisplayTab)
-                                    }
-                                } else {
-                                    Color.clear
-                                }
-                            }
-                            .containerRelativeFrame(.horizontal)
-                            .frame(maxHeight: .infinity)
-                            .id(dTab)
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $scrolledDisplayTab)
-                .scrollClipDisabled()
-                .onScrollGeometryChange(for: HomePagerGeometry.self) { geo in
-                    HomePagerGeometry(
-                        containerWidth: geo.containerSize.width,
-                        contentWidth: geo.contentSize.width,
-                        offsetX: geo.contentOffset.x + geo.contentInsets.leading
-                    )
-                } action: { _, pagerGeo in
-                    syncInitialHorizontalPage(pagerGeo: pagerGeo, displayTabs: displayTabs, proxy: horizontalProxy)
-                }
-            }
+            homeHorizontalPager(
+                displayTabs: displayTabs,
+                activeDisplayTab: activeDisplayTab,
+                activeDisplayIndex: activeDisplayIndex
+            )
             .c001PageBackground()
             .safeAreaBar(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
@@ -319,6 +288,63 @@ public struct HomeView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func homeHorizontalPager(
+        displayTabs: [HomeDisplayTab],
+        activeDisplayTab: HomeDisplayTab,
+        activeDisplayIndex: Int
+    ) -> some View {
+        ScrollViewReader { horizontalProxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(Array(displayTabs.enumerated()), id: \.element) { tabIdx, dTab in
+                        homePagerSlot(
+                            tabIdx: tabIdx,
+                            dTab: dTab,
+                            activeDisplayTab: activeDisplayTab,
+                            activeDisplayIndex: activeDisplayIndex
+                        )
+                        .containerRelativeFrame(.horizontal)
+                        .frame(maxHeight: .infinity)
+                        .id(dTab)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $scrolledDisplayTab)
+            .scrollClipDisabled()
+            .onScrollGeometryChange(for: HomePagerGeometry.self) { geo in
+                HomePagerGeometry(
+                    containerWidth: geo.containerSize.width,
+                    contentWidth: geo.contentSize.width,
+                    offsetX: geo.contentOffset.x + geo.contentInsets.leading
+                )
+            } action: { _, pagerGeo in
+                syncInitialHorizontalPage(pagerGeo: pagerGeo, displayTabs: displayTabs, proxy: horizontalProxy)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func homePagerSlot(
+        tabIdx: Int,
+        dTab: HomeDisplayTab,
+        activeDisplayTab: HomeDisplayTab,
+        activeDisplayIndex: Int
+    ) -> some View {
+        if abs(tabIdx - activeDisplayIndex) <= 1 {
+            switch dTab {
+            case let .builtin(tab):
+                tabContent(for: tab, activeDisplayTab: activeDisplayTab)
+            case let .server(sTab):
+                serverTabContent(for: sTab, activeDisplayTab: activeDisplayTab)
+            }
+        } else {
+            Color.clear
         }
     }
 
