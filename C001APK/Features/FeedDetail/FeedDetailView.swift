@@ -11,7 +11,6 @@ public struct FeedDetailView: View {
     @Environment(\.zoomNamespace) private var zoomNamespace
     @State private var viewModel: FeedDetailViewModel
     @State private var detailSeed = UUID().uuidString
-    @State private var observedTab: RootTab?
     @State private var selectedReplyForThread: ReplyItem?
     @State private var pendingReplySheetAction: (@MainActor () -> Void)?
     @State private var engagementMode: EngagementSelection?
@@ -172,42 +171,6 @@ public struct FeedDetailView: View {
             }
         }
         .animation(.easeInOut(duration: 0.18), value: showCollapsedNavToolbar)
-        .background {
-            FeedDetailLifecycleObserver(
-                onWillAppear: {
-                    let tab = observedTab ?? appState.selectedTab
-                    observedTab = tab
-                    appState.scheduleActivateFeedAccessory(seed: detailSeed, tab: tab)
-                },
-                onAppearCancelled: {
-                    appState.scheduleDeactivateFeedAccessory(seed: detailSeed)
-                },
-                onWillDisappear: {
-                    appState.scheduleDeactivateFeedAccessory(seed: detailSeed)
-                },
-                onInteractiveDisappearCommit: {
-                    appState.beginInteractiveFeedAccessoryExit(seed: detailSeed)
-                },
-                onDisappearCancelled: {
-                    let tab = observedTab ?? appState.selectedTab
-                    observedTab = tab
-                    appState.scheduleActivateFeedAccessory(seed: detailSeed, tab: tab)
-                },
-                onRemovedFromStack: {
-                    appState.cleanupFeedAccessory(seed: detailSeed)
-                }
-            )
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-        }
-        .onAppear {
-            observedTab = appState.selectedTab
-            registerAccessoryHandlers()
-            appState.updateFeedAccessoryPayload(feedAccessoryPayload, forSeed: detailSeed)
-        }
-        .onChange(of: feedAccessoryPayload) { _, newPayload in
-            appState.updateFeedAccessoryPayload(newPayload, forSeed: detailSeed)
-        }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .sheet(item: $selectedReplyForThread, onDismiss: {
             if let action = pendingReplySheetAction {
@@ -541,6 +504,91 @@ public struct FeedDetailView: View {
                 await viewModel.loadAll(appState: appState, forceRefreshDetail: true)
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            floatingVerticalActionBar(for: feed)
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
+        }
+    }
+
+    @ViewBuilder
+    private func floatingVerticalActionBar(for feed: FeedItem) -> some View {
+        let isBookmarked = appState.historyAndFav.isFavoritedAnywhere(feed)
+
+        GlassEffectContainer(spacing: 0) {
+            VStack(spacing: 0) {
+                Button {
+                    Task { await viewModel.toggleLike(appState: appState) }
+                } label: {
+                    Image(systemName: feed.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(feed.isLiked ? Color.pink : Color.primary)
+                        .frame(width: 44, height: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.impact(flexibility: .soft), trigger: feed.isLiked)
+                .accessibilityLabel("点赞")
+
+                Divider()
+                    .frame(width: 22)
+                    .opacity(0.35)
+
+                Button {
+                    Task { await viewModel.toggleCollect(appState: appState) }
+                } label: {
+                    Image(systemName: isBookmarked ? "star.fill" : "star")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(isBookmarked ? Color.orange : Color.primary)
+                        .frame(width: 44, height: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("收藏")
+
+                Divider()
+                    .frame(width: 22)
+                    .opacity(0.35)
+
+                Button {
+                    if appState.accounts.isLoggedIn {
+                        appState.composeMode = .forward(feed)
+                    } else {
+                        appState.showLoginSheet = true
+                    }
+                } label: {
+                    Image(systemName: "arrowshape.turn.up.right")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 44, height: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("转发")
+
+                Divider()
+                    .frame(width: 22)
+                    .opacity(0.35)
+
+                Button {
+                    if appState.accounts.isLoggedIn {
+                        appState.composeMode = .replyToFeed(feedID: feed.id, authorName: feed.username)
+                    } else {
+                        appState.showLoginSheet = true
+                    }
+                } label: {
+                    Image(systemName: "bubble.right")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 44, height: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("写评论")
+            }
+            .padding(.vertical, 4)
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
     }
 
@@ -1258,48 +1306,6 @@ public struct FeedDetailView: View {
             .foregroundStyle(color)
     }
 
-    private var feedAccessoryPayload: FeedDetailAccessoryPayload? {
-        guard let feed = viewModel.feed else { return nil }
-        if appState.contentFilter.match(feed: feed) != nil && !viewModel.temporarilyRevealedFilter {
-            return nil
-        }
-        return FeedDetailAccessoryPayload(
-            seed: detailSeed,
-            feed: feed,
-            isBookmarked: appState.historyAndFav.isFavoritedAnywhere(feed)
-        )
-    }
-
-    private func registerAccessoryHandlers() {
-        appState.registerFeedAccessoryHandlers(
-            seed: detailSeed,
-            handlers: FeedDetailAccessoryHandlers(
-                onComment: {
-                    guard let feed = viewModel.feed else { return }
-                    if appState.accounts.isLoggedIn {
-                        appState.composeMode = .replyToFeed(feedID: feed.id, authorName: feed.username)
-                    } else {
-                        appState.showLoginSheet = true
-                    }
-                },
-                onLike: {
-                    Task { await viewModel.toggleLike(appState: appState) }
-                },
-                onCollect: {
-                    Task { await viewModel.toggleCollect(appState: appState) }
-                },
-                onForward: {
-                    guard let feed = viewModel.feed else { return }
-                    if appState.accounts.isLoggedIn {
-                        appState.composeMode = .forward(feed)
-                    } else {
-                        appState.showLoginSheet = true
-                    }
-                }
-            )
-        )
-    }
-
     private func startExport(feed: FeedItem, format: ExportFormat) async {
         isExporting = true
         defer { isExporting = false }
@@ -1406,110 +1412,3 @@ struct ActivityShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-private struct FeedDetailLifecycleObserver: UIViewControllerRepresentable {
-    let onWillAppear: @MainActor () -> Void
-    let onAppearCancelled: @MainActor () -> Void
-    let onWillDisappear: @MainActor () -> Void
-    let onInteractiveDisappearCommit: @MainActor () -> Void
-    let onDisappearCancelled: @MainActor () -> Void
-    let onRemovedFromStack: @MainActor () -> Void
-
-    func makeUIViewController(context: Context) -> ObserverViewController {
-        let controller = ObserverViewController()
-        updateCallbacks(on: controller)
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: ObserverViewController, context: Context) {
-        updateCallbacks(on: uiViewController)
-    }
-
-    private func updateCallbacks(on controller: ObserverViewController) {
-        controller.onWillAppear = onWillAppear
-        controller.onAppearCancelled = onAppearCancelled
-        controller.onWillDisappear = onWillDisappear
-        controller.onInteractiveDisappearCommit = onInteractiveDisappearCommit
-        controller.onDisappearCancelled = onDisappearCancelled
-        controller.onRemovedFromStack = onRemovedFromStack
-    }
-
-    final class ObserverViewController: UIViewController {
-        var onWillAppear: (@MainActor () -> Void)?
-        var onAppearCancelled: (@MainActor () -> Void)?
-        var onWillDisappear: (@MainActor () -> Void)?
-        var onInteractiveDisappearCommit: (@MainActor () -> Void)?
-        var onDisappearCancelled: (@MainActor () -> Void)?
-        var onRemovedFromStack: (@MainActor () -> Void)?
-
-        override func viewDidLoad() {
-            super.viewDidLoad()
-            view.backgroundColor = .clear
-            view.isUserInteractionEnabled = false
-        }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            if let coordinator = transitionCoordinator, coordinator.isInteractive {
-                // Interactive return back to FeedDetailView: do NOT toggle bottom accessory mid-drag
-                // (avoids multi-gesture true->false->true flicker and grey backdrop in expanded TabBar);
-                // activate cleanly right when the user releases finger and commits the return.
-                coordinator.notifyWhenInteractionChanges { [weak self] context in
-                    guard !context.isCancelled else { return }
-                    MainActor.assumeIsolated {
-                        self?.onWillAppear?()
-                    }
-                }
-            } else {
-                onWillAppear?()
-            }
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            onWillAppear?()
-        }
-
-        override func viewWillDisappear(_ animated: Bool) {
-            super.viewWillDisappear(animated)
-            if let coordinator = transitionCoordinator, coordinator.isInteractive {
-                // Interactive swipe-back: lock accessory hit-testing on finger release, but defer
-                // container deactivation until the Zoom/pop transition finishes cleanly so TabBar height
-                // collapse does not expose a grey transition block mid-flight.
-                coordinator.notifyWhenInteractionChanges { [weak self] context in
-                    if !context.isCancelled {
-                        MainActor.assumeIsolated {
-                            self?.onInteractiveDisappearCommit?()
-                        }
-                    }
-                }
-                coordinator.animate(alongsideTransition: nil) { [weak self] completionContext in
-                    MainActor.assumeIsolated {
-                        if completionContext.isCancelled {
-                            self?.onDisappearCancelled?()
-                        } else {
-                            self?.onWillDisappear?()
-                        }
-                    }
-                }
-            } else {
-                onWillDisappear?()
-            }
-        }
-
-        override func viewDidDisappear(_ animated: Bool) {
-            super.viewDidDisappear(animated)
-            let host: UIViewController = parent ?? self
-            let removed: Bool
-            if host.isBeingDismissed || host.isMovingFromParent {
-                removed = true
-            } else if let nav = host.navigationController {
-                removed = !nav.viewControllers.contains(host)
-            } else {
-                removed = (host.parent == nil && view.window == nil)
-            }
-            if removed {
-                onRemovedFromStack?()
-            }
-        }
-    }
-}

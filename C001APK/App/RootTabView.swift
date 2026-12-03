@@ -10,14 +10,6 @@ public struct RootTabView: View {
 
     public init() {}
 
-    private var activeAccessoryPayload: FeedDetailAccessoryPayload? {
-        appState.activeFeedAccessoryPayload
-    }
-
-    private var bottomAccessoryEnabled: Bool {
-        activeAccessoryPayload != nil
-    }
-
     public var body: some View {
         @Bindable var state = appState
         let visibleTabs = appState.settings.rootTabConfig.visibleTabs
@@ -36,17 +28,6 @@ public struct RootTabView: View {
             }
             .tabViewStyle(.sidebarAdaptable)
             .tabBarMinimizeBehavior(.onScrollDown)
-            .tabViewBottomAccessory(isEnabled: bottomAccessoryEnabled) {
-                if let payload = activeAccessoryPayload {
-                    FeedDetailBottomAccessory(
-                        payload: payload,
-                        handlers: appState.feedAccessoryHandlers(for: payload.seed),
-                        isActive: bottomAccessoryEnabled,
-                        isDeactivating: appState.isFeedAccessoryDeactivating
-                    )
-                    .allowsHitTesting(bottomAccessoryEnabled && !appState.isFeedAccessoryDeactivating)
-                }
-            }
             .ignoresSafeArea(state.composeMode != nil ? .keyboard : [], edges: .bottom)
             .environment(\.zoomNamespace, appZoomNamespace)
             .environment(\.oledPureBlack, appState.settings.useOledPureBlackDarkMode)
@@ -350,101 +331,6 @@ public struct AppRouteDestinationView: View {
             InAppWebView(url: url)
                 .c001NativeTopBar()
                 .applyZoomTransition(sourceID: transitionID, in: zoomNamespace)
-        }
-    }
-}
-
-private struct FeedDetailBottomAccessory: View {
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    let payload: FeedDetailAccessoryPayload
-    let handlers: FeedDetailAccessoryHandlers?
-    let isActive: Bool
-    let isDeactivating: Bool
-    @State private var lastActiveIsInline = false
-
-    private var shouldTrackPlacement: Bool {
-        isActive && !isDeactivating
-    }
-
-    private var isInline: Bool {
-        shouldTrackPlacement ? (placement == .inline) : lastActiveIsInline
-    }
-
-    var body: some View {
-        HStack(spacing: isInline ? 4 : 8) {
-            Button {
-                handlers?.onComment()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "bubble.right")
-                        .font(isInline ? .caption.weight(.semibold) : .subheadline)
-                    Text("写评论…")
-                        .font(isInline ? .caption.weight(.medium) : .subheadline)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, isInline ? 10 : 12)
-                .frame(maxWidth: .infinity, minHeight: isInline ? 30 : 36, maxHeight: isInline ? 30 : 36)
-                .background(Color.primary.opacity(0.06), in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("写评论")
-
-            Button {
-                handlers?.onLike()
-            } label: {
-                Image(systemName: payload.feed.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    .font(isInline ? .subheadline.weight(.semibold) : .body.weight(.semibold))
-                    .foregroundStyle(payload.feed.isLiked ? Color.pink : Color.primary)
-                    .frame(width: isInline ? 30 : 36, height: isInline ? 30 : 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: payload.feed.isLiked)
-            .accessibilityLabel("点赞")
-
-            Button {
-                handlers?.onCollect()
-            } label: {
-                Image(systemName: payload.isBookmarked ? "star.fill" : "star")
-                    .font(isInline ? .subheadline.weight(.semibold) : .body.weight(.semibold))
-                    .foregroundStyle(payload.isBookmarked ? Color.orange : Color.primary)
-                    .frame(width: isInline ? 30 : 36, height: isInline ? 30 : 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("收藏")
-
-            Button {
-                handlers?.onForward()
-            } label: {
-                Image(systemName: "arrowshape.turn.up.right")
-                    .font(isInline ? .subheadline.weight(.semibold) : .body.weight(.semibold))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: isInline ? 30 : 36, height: isInline ? 30 : 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("转发")
-        }
-        .padding(.horizontal, isInline ? 8 : 6)
-        .padding(.vertical, isInline ? 4 : 6)
-        .onAppear {
-            if shouldTrackPlacement {
-                lastActiveIsInline = (placement == .inline)
-            }
-        }
-        .onChange(of: placement) { _, newPlacement in
-            if shouldTrackPlacement {
-                lastActiveIsInline = (newPlacement == .inline)
-            }
-        }
-        .onChange(of: shouldTrackPlacement) { _, active in
-            if active {
-                lastActiveIsInline = (placement == .inline)
-            }
         }
     }
 }
