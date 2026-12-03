@@ -22,6 +22,8 @@ public struct FeedDetailView: View {
     @State private var showCollapsedNavToolbar = false
     @State private var scrollToTopTrigger = 0
     @State private var didScrollToInitialComments = false
+    @State private var currentSafeAreaBottom: CGFloat = 0
+    @State private var expandedSafeAreaBottom: CGFloat = 0
 
     private enum EngagementSelection: Identifiable {
         case likes(String)
@@ -505,71 +507,93 @@ public struct FeedDetailView: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
         }
-        .overlay(alignment: .bottomTrailing) {
-            floatingVerticalActionBar(for: feed)
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
+        .onGeometryChange(for: CGFloat.self) { geo in
+            geo.safeAreaInsets.bottom
+        } action: { _, newBottom in
+            currentSafeAreaBottom = newBottom
+            if newBottom > expandedSafeAreaBottom {
+                expandedSafeAreaBottom = newBottom
+            }
         }
+        .overlay(alignment: .bottomTrailing) {
+            let isTabBarMinimized = expandedSafeAreaBottom > 0 && currentSafeAreaBottom < expandedSafeAreaBottom - 8
+            let windowBottom = Self.activeWindowBottomSafeArea
+            let minimizedBottomMargin = windowBottom > 0 ? max(12, windowBottom - 13) : 12
+            let resolvedBottomPadding = isTabBarMinimized ? minimizedBottomMargin : (currentSafeAreaBottom + 12)
+
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    floatingVerticalActionBar(for: feed)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, resolvedBottomPadding)
+                }
+            }
+            .ignoresSafeArea(.container, edges: .bottom)
+            .animation(.snappy(duration: 0.28), value: isTabBarMinimized)
+        }
+    }
+
+    private static var activeWindowBottomSafeArea: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .safeAreaInsets.bottom ?? 0
     }
 
     @ViewBuilder
     private func floatingVerticalActionBar(for feed: FeedItem) -> some View {
         let isBookmarked = appState.historyAndFav.isFavoritedAnywhere(feed)
 
-        GlassEffectContainer(spacing: 0) {
-            VStack(spacing: 0) {
-                Button {
-                    Task { await viewModel.toggleLike(appState: appState) }
-                } label: {
-                    Image(systemName: feed.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(feed.isLiked ? Color.pink : Color.primary)
-                        .frame(width: 44, height: 42)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .sensoryFeedback(.impact(flexibility: .soft), trigger: feed.isLiked)
-                .accessibilityLabel("点赞")
-
-                Divider()
-                    .frame(width: 22)
-                    .opacity(0.35)
-
-                Button {
-                    Task { await viewModel.toggleCollect(appState: appState) }
-                } label: {
-                    Image(systemName: isBookmarked ? "star.fill" : "star")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(isBookmarked ? Color.orange : Color.primary)
-                        .frame(width: 44, height: 42)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("收藏")
-
-                Divider()
-                    .frame(width: 22)
-                    .opacity(0.35)
-
-                Button {
-                    if appState.accounts.isLoggedIn {
-                        appState.composeMode = .forward(feed)
-                    } else {
-                        appState.showLoginSheet = true
+        GlassEffectContainer(spacing: 10) {
+            VStack(spacing: 10) {
+                VStack(spacing: 2) {
+                    Button {
+                        Task { await viewModel.toggleLike(appState: appState) }
+                    } label: {
+                        Image(systemName: feed.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(feed.isLiked ? Color.pink : Color.primary)
+                            .frame(width: 48, height: 42)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: "arrowshape.turn.up.right")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: 44, height: 42)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("转发")
+                    .buttonStyle(.plain)
+                    .sensoryFeedback(.impact(flexibility: .soft), trigger: feed.isLiked)
+                    .accessibilityLabel("点赞")
 
-                Divider()
-                    .frame(width: 22)
-                    .opacity(0.35)
+                    Button {
+                        Task { await viewModel.toggleCollect(appState: appState) }
+                    } label: {
+                        Image(systemName: isBookmarked ? "star.fill" : "star")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(isBookmarked ? Color.orange : Color.primary)
+                            .frame(width: 48, height: 42)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("收藏")
+
+                    Button {
+                        if appState.accounts.isLoggedIn {
+                            appState.composeMode = .forward(feed)
+                        } else {
+                            appState.showLoginSheet = true
+                        }
+                    } label: {
+                        Image(systemName: "arrowshape.turn.up.right")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 48, height: 42)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("转发")
+                }
+                .padding(.vertical, 6)
+                .frame(width: 48)
+                .glassEffect(.regular.interactive(), in: .capsule)
 
                 Button {
                     if appState.accounts.isLoggedIn {
@@ -581,14 +605,13 @@ public struct FeedDetailView: View {
                     Image(systemName: "bubble.right")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Color.primary)
-                        .frame(width: 44, height: 42)
-                        .contentShape(Rectangle())
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
+                        .glassEffect(.regular.interactive(), in: .circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("写评论")
             }
-            .padding(.vertical, 4)
-            .glassEffect(.regular.interactive(), in: .capsule)
         }
     }
 
