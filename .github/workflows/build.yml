@@ -208,6 +208,7 @@ jobs:
 
             ### 🔧 安装方式
             - **AltStore / SideStore / Sideloadly / 轻松签（ESign）**：导入 `.ipa` 并使用个人 Apple ID 或企业证书签名安装。
+            - **导入[自定义源](https://gh-proxy.org/https://raw.githubusercontent.com/AsrielXuwu/swift-c001apk/main/apps.json)**
           files: |
             dist/${{ env.IPA_NAME }}
             dist/${{ env.IPA_NAME }}.sha256

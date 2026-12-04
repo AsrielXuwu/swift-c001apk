@@ -103,7 +103,7 @@
 
 由于 iOS 生态限制，Release 提供的 `.ipa` 为**未签名原包（Unsigned IPA）**，请根据你的设备环境选择以下任一方式安装：
 
-* **方式 A：AltStore / SideStore（自签安装，所有 iOS 版本通用）**
+* **方式 A：AltStore / SideStore（自签安装，iOS26.1+）**
 
   1. 在设备上配置好 [AltStore](https://altstore.io/) 或 [SideStore](https://sidestore.io/)。
 
@@ -117,7 +117,7 @@
 
   * **手机端证书签名**：将 `.ipa` 导入轻松签（ESign）或 Feather，配置你的个人开发证书 / 企业证书后签名安装（亦可在签名工具内直接修改应用名称、Bundle ID 或多开安装）。
  
-  * **导入[自定义源]**(https://gh-proxy.org/https://raw.githubusercontent.com/AsrielXuwu/swift-c001apk/main/apps.json)
+  * **导入[自定义源](https://gh-proxy.org/https://raw.githubusercontent.com/AsrielXuwu/swift-c001apk/main/apps.json)**
 
 ## 🛠️ 自定义编译与改名 / 改包名 / 换图标指南
 
