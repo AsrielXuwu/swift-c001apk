@@ -441,8 +441,11 @@ private struct SwipeFeedCardItemView: View {
             .padding(.top, 6)
             .padding(.bottom, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpenFeed)
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onOpenFeed)
+            }
         }
         .frame(width: cardWidth, height: cardHeight)
         .c001CardStyle(cornerRadius: 28)

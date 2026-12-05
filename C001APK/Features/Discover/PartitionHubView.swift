@@ -348,10 +348,16 @@ public struct PartitionHubView: View {
                 }
             }
 
-            if isEditing && resizingWidgetID == nil {
+            if resizingWidgetID == nil {
                 PartitionGridLongPressOverlay(
+                    isEditing: isEditing,
                     frames: layout.frames,
                     onBegan: { id, origin in
+                        if !isEditing {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                isEditing = true
+                            }
+                        }
                         var noAnim = Transaction()
                         noAnim.animation = nil
                         withTransaction(noAnim) {
@@ -457,23 +463,24 @@ public struct PartitionHubView: View {
                         persistWidgets(placedWidgets)
                     }
                 } label: {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, Color.red)
-                        .background(Circle().fill(Color(.systemBackground)).padding(2))
+                    Image(systemName: "minus")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Circle())
+                        .glassEffect(.regular.interactive(), in: .circle)
                 }
                 .buttonStyle(.plain)
-                .offset(x: displayMode == .s1x1 ? -3 : -5, y: displayMode == .s1x1 ? -3 : -5)
+                .offset(x: displayMode == .s1x1 ? -2 : -4, y: displayMode == .s1x1 ? -2 : -4)
                 .accessibilityLabel("移除\(definition.title)")
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
         .overlay(alignment: .bottomTrailing) {
             if isEditing && !isDragging {
-                ControlCenterResizeGrip(cornerRadius: cornerRadius)
-                    .offset(x: 4, y: 4)
-                    .contentShape(Rectangle().inset(by: -12))
+                ControlCenterResizeGrip()
+                    .offset(x: 2, y: 2)
+                    .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.gridSpaceName))
                             .onChanged { value in
@@ -736,27 +743,31 @@ public struct PartitionHubView: View {
     }
 }
 
-private struct ControlCenterResizeGrip: View {
-    let cornerRadius: CGFloat
+private struct ControlCenterResizeArcShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var arc = Path()
+        arc.addArc(
+            center: CGPoint(x: rect.minX + 6, y: rect.minY + 6),
+            radius: max(10, min(rect.width, rect.height) - 8),
+            startAngle: .degrees(12),
+            endAngle: .degrees(78),
+            clockwise: false
+        )
+        return arc.strokedPath(StrokeStyle(lineWidth: 5.5, lineCap: .round))
+    }
+}
 
+private struct ControlCenterResizeGrip: View {
     var body: some View {
-        let side = cornerRadius + 10
-        Path { path in
-            path.addArc(
-                center: CGPoint(x: 6, y: 6),
-                radius: cornerRadius + 3.5,
-                startAngle: .degrees(12),
-                endAngle: .degrees(78),
-                clockwise: false
-            )
-        }
-        .stroke(style: StrokeStyle(lineWidth: 4, lineCap: .round))
-        .foregroundStyle(.primary.opacity(0.88))
-        .frame(width: side, height: side)
+        ControlCenterResizeArcShape()
+            .fill(Color.primary.opacity(0.28))
+            .glassEffect(.regular.interactive(), in: ControlCenterResizeArcShape())
+            .frame(width: 26, height: 26)
     }
 }
 
 private struct PartitionGridLongPressOverlay: UIViewRepresentable {
+    let isEditing: Bool
     let frames: [String: CGRect]
     let onBegan: @MainActor (String, CGRect) -> Void
     let onChanged: @MainActor (String, CGSize) -> Void
@@ -774,18 +785,21 @@ private struct PartitionGridLongPressOverlay: UIViewRepresentable {
             target: context.coordinator,
             action: #selector(Coordinator.handleLongPress(_:))
         )
-        lp.minimumPressDuration = 0.20
-        lp.allowableMovement = 18
+        lp.minimumPressDuration = isEditing ? 0.20 : 0.34
+        lp.allowableMovement = isEditing ? 18 : 12
         lp.delaysTouchesBegan = false
         lp.cancelsTouchesInView = true
         lp.delegate = context.coordinator
         view.addGestureRecognizer(lp)
+        context.coordinator.longPressRecognizer = lp
         return view
     }
 
     func updateUIView(_ uiView: PassthroughGridTouchView, context: Context) {
         context.coordinator.parent = self
         uiView.coordinator = context.coordinator
+        context.coordinator.longPressRecognizer?.minimumPressDuration = isEditing ? 0.20 : 0.34
+        context.coordinator.longPressRecognizer?.allowableMovement = isEditing ? 18 : 12
     }
 
     final class PassthroughGridTouchView: UIView {
@@ -802,6 +816,7 @@ private struct PartitionGridLongPressOverlay: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: PartitionGridLongPressOverlay
+        weak var longPressRecognizer: UILongPressGestureRecognizer?
         private var activeID: String?
         private var startPoint: CGPoint = .zero
 
@@ -814,10 +829,13 @@ private struct PartitionGridLongPressOverlay: UIViewRepresentable {
             guard let (_, rect) = parent.frames.first(where: { $0.value.contains(point) }) else {
                 return false
             }
-            // Leave top-left delete button & bottom-right resize grip directly to SwiftUI
-            let inDeleteCorner = point.x < rect.minX + 36 && point.y < rect.minY + 36
-            let inResizeCorner = point.x > rect.maxX - 46 && point.y > rect.maxY - 46
-            return !inDeleteCorner && !inResizeCorner
+            if parent.isEditing {
+                // Tight corner exclusions so 1x1 center icon area always allows drag-to-reorder
+                let inDeleteCorner = point.x < rect.minX + 26 && point.y < rect.minY + 26
+                let inResizeCorner = point.x > rect.maxX - 28 && point.y > rect.maxY - 28
+                return !inDeleteCorner && !inResizeCorner
+            }
+            return true
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {

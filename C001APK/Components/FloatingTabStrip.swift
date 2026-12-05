@@ -101,6 +101,7 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
     public var onReselect: ((Item) -> Void)?
 
     @Namespace private var pillNamespace
+    @State private var measuredContentWidth: CGFloat = 0
 
     public init(
         items: [Item],
@@ -172,8 +173,18 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
                 }
                 .padding(.horizontal, 2)
                 .animation(.snappy(duration: 0.24), value: selection?.id)
+                .onGeometryChange(for: CGFloat.self) { geo in
+                    geo.size.width
+                } action: { _, newWidth in
+                    if abs(newWidth - measuredContentWidth) > 0.5 {
+                        measuredContentWidth = newWidth
+                    }
+                }
             }
-            .frame(maxWidth: maxWidth, minHeight: 36, maxHeight: 36)
+            .frame(
+                width: measuredContentWidth > 0 ? min(max(measuredContentWidth, 64), maxWidth) : maxWidth,
+                height: 36
+            )
             .clipShape(Capsule())
             .onAppear {
                 if let id = selection?.id {
