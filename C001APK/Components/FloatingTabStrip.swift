@@ -699,6 +699,9 @@ public struct ActiveContentScrollViewBinder: UIViewControllerRepresentable {
                 if navChild.contentScrollView(for: .bottom) !== scrollView {
                     navChild.setContentScrollView(scrollView, for: .bottom)
                 }
+                if navChild.contentScrollView(for: .top) !== scrollView {
+                    navChild.setContentScrollView(scrollView, for: .top)
+                }
             }
         }
 

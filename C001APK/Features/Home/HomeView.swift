@@ -110,6 +110,8 @@ public struct HomeView: View {
                     homeAvatarMenuButton
                 }
 
+                ToolbarSpacer(.fixed, placement: .topBarLeading)
+
                 ToolbarItem(placement: .topBarLeading) {
                     ToolbarCategoryStrip(
                         items: displayTabs,

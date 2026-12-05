@@ -348,7 +348,7 @@ public struct PartitionHubView: View {
                 }
             }
 
-            if resizingWidgetID == nil {
+            if isEditing && resizingWidgetID == nil {
                 PartitionGridLongPressOverlay(
                     isEditing: isEditing,
                     frames: layout.frames,
@@ -455,6 +455,17 @@ public struct PartitionHubView: View {
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!isEditing)
+        .simultaneousGesture(
+            !isEditing
+            ? LongPressGesture(minimumDuration: 0.34)
+                .onEnded { _ in
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        isEditing = true
+                    }
+                }
+            : nil
+        )
         .overlay(alignment: .topLeading) {
             if isEditing && !isDragging {
                 Button {

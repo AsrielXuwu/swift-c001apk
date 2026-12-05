@@ -301,7 +301,12 @@ private struct SwipeFeedCardItemView: View {
             .frame(height: mediaHeight)
 
             // Bottom area: Concise feed metadata + drag-friendly area
-            VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onOpenFeed)
+
+                VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Button {
                         if !feed.uid.isEmpty {
@@ -437,15 +442,12 @@ private struct SwipeFeedCardItemView: View {
 
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 6)
-            .padding(.bottom, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onOpenFeed)
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(width: cardWidth, height: cardHeight)
         .c001CardStyle(cornerRadius: 28)
