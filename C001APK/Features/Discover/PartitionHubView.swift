@@ -86,6 +86,7 @@ public struct PartitionHubView: View {
     @State private var dragTranslation: CGSize = .zero
     @State private var resizingWidgetID: String?
     @State private var resizeOriginSize: CGSize?
+    @State private var resizeStartMode: PartitionWidgetSize?
     @State private var liveResizeSize: CGSize?
     @State private var gridWidth: CGFloat = 0
 
@@ -237,6 +238,7 @@ public struct PartitionHubView: View {
                             dragTranslation = .zero
                             resizingWidgetID = nil
                             resizeOriginSize = nil
+                            resizeStartMode = nil
                             liveResizeSize = nil
                         }
                     }
@@ -291,73 +293,73 @@ public struct PartitionHubView: View {
             spacing: spacing
         )
 
-        GlassEffectContainer(spacing: spacing) {
-            ZStack(alignment: .topLeading) {
-                ForEach(placed) { item in
-                    if let def = catalogByID[item.id], let frame = layout.frames[item.id] {
-                        let isDragging = (draggingWidgetID == item.id)
-                        let isResizing = (resizingWidgetID == item.id)
-                        let activeOrigin = isDragging ? (dragOriginFrame ?? frame) : frame
-                        let activeSize = (isResizing ? liveResizeSize : nil) ?? frame.size
-                        let visualSize = isResizing ? Self.visualMode(for: activeSize, unitSize: layout.unitSize) : item.size
-                        let posX = activeOrigin.minX + (isDragging ? dragTranslation.width : 0)
-                        let posY = activeOrigin.minY + (isDragging ? dragTranslation.height : 0)
+        ZStack(alignment: .topLeading) {
+            ForEach(placed) { item in
+                if let def = catalogByID[item.id], let frame = layout.frames[item.id] {
+                    let isDragging = (draggingWidgetID == item.id)
+                    let isResizing = (resizingWidgetID == item.id)
+                    let activeOrigin = isDragging ? (dragOriginFrame ?? frame) : frame
+                    let activeSize = (isResizing ? liveResizeSize : nil) ?? frame.size
+                    // Lock internal layout structure to `resizeStartMode` while resizing to prevent HStack/VStack twitching
+                    let lockedLayoutMode = isResizing ? (resizeStartMode ?? item.size) : item.size
+                    let posX = activeOrigin.minX + (isDragging ? dragTranslation.width : 0)
+                    let posY = activeOrigin.minY + (isDragging ? dragTranslation.height : 0)
 
-                        widgetCard(
-                            item: item,
-                            visualSize: visualSize,
-                            definition: def,
-                            frameSize: activeSize,
-                            totalWidth: effectiveWidth,
-                            unitSize: layout.unitSize,
-                            spacing: spacing
-                        )
-                        .frame(width: activeSize.width, height: activeSize.height)
-                        .offset(x: posX, y: posY)
-                        .scaleEffect(isDragging ? 1.04 : 1.0)
-                        .zIndex(isDragging ? 100 : (isResizing ? 90 : 1))
-                        .gesture(
-                            isEditing ? DragGesture(minimumDistance: 6)
-                                .onChanged { value in
-                                    guard resizingWidgetID == nil else { return }
-                                    if draggingWidgetID != item.id {
-                                        draggingWidgetID = item.id
-                                        dragOriginFrame = frame
-                                    }
-                                    dragTranslation = value.translation
-                                    let origin = dragOriginFrame ?? frame
-                                    let draggedCenter = CGPoint(
-                                        x: origin.midX + value.translation.width,
-                                        y: origin.midY + value.translation.height
-                                    )
-                                    if let targetID = Self.hitTestSwapTarget(
-                                        draggedID: item.id,
-                                        draggedCenter: draggedCenter,
-                                        frames: layout.frames
-                                    ),
-                                       let fromIdx = placedWidgets.firstIndex(where: { $0.id == item.id }),
-                                       let toIdx = placedWidgets.firstIndex(where: { $0.id == targetID }),
-                                       fromIdx != toIdx {
-                                        withAnimation(.snappy(duration: 0.24)) {
-                                            let moved = placedWidgets.remove(at: fromIdx)
-                                            placedWidgets.insert(moved, at: toIdx)
-                                        }
+                    widgetCard(
+                        item: item,
+                        lockedLayoutMode: lockedLayoutMode,
+                        definition: def,
+                        frameSize: activeSize,
+                        totalWidth: effectiveWidth,
+                        unitSize: layout.unitSize,
+                        spacing: spacing
+                    )
+                    .frame(width: activeSize.width, height: activeSize.height)
+                    .offset(x: posX, y: posY)
+                    .scaleEffect(isDragging ? 1.04 : 1.0)
+                    .zIndex(isDragging ? 100 : (isResizing ? 90 : 1))
+                    .gesture(
+                        isEditing ? DragGesture(minimumDistance: 2)
+                            .onChanged { value in
+                                guard resizingWidgetID == nil else { return }
+                                if draggingWidgetID != item.id {
+                                    draggingWidgetID = item.id
+                                    dragOriginFrame = frame
+                                }
+                                dragTranslation = value.translation
+                                let origin = dragOriginFrame ?? frame
+                                let draggedCenter = CGPoint(
+                                    x: origin.midX + value.translation.width,
+                                    y: origin.midY + value.translation.height
+                                )
+                                if let targetID = Self.nearestSwapTarget(
+                                    draggedID: item.id,
+                                    draggedCenter: draggedCenter,
+                                    frames: layout.frames,
+                                    unitSize: layout.unitSize
+                                ),
+                                   let fromIdx = placedWidgets.firstIndex(where: { $0.id == item.id }),
+                                   let toIdx = placedWidgets.firstIndex(where: { $0.id == targetID }),
+                                   fromIdx != toIdx {
+                                    withAnimation(.snappy(duration: 0.22)) {
+                                        let moved = placedWidgets.remove(at: fromIdx)
+                                        placedWidgets.insert(moved, at: toIdx)
                                     }
                                 }
-                                .onEnded { _ in
-                                    withAnimation(.snappy(duration: 0.24)) {
-                                        draggingWidgetID = nil
-                                        dragOriginFrame = nil
-                                        dragTranslation = .zero
-                                    }
-                                    persistWidgets(placedWidgets)
-                                } : nil
-                        )
-                    }
+                            }
+                            .onEnded { _ in
+                                withAnimation(.snappy(duration: 0.24)) {
+                                    draggingWidgetID = nil
+                                    dragOriginFrame = nil
+                                    dragTranslation = .zero
+                                }
+                                persistWidgets(placedWidgets)
+                            } : nil
+                    )
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: layout.totalHeight, maxHeight: layout.totalHeight, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, minHeight: layout.totalHeight, maxHeight: layout.totalHeight, alignment: .topLeading)
         .onGeometryChange(for: CGFloat.self) { geo in
             geo.size.width
         } action: { _, newWidth in
@@ -370,130 +372,127 @@ public struct PartitionHubView: View {
     @ViewBuilder
     private func widgetCard(
         item: PlacedPartitionWidget,
-        visualSize: PartitionWidgetSize,
+        lockedLayoutMode: PartitionWidgetSize,
         definition: PartitionWidgetDefinition,
         frameSize: CGSize,
         totalWidth: CGFloat,
         unitSize: CGFloat,
         spacing: CGFloat
     ) -> some View {
-        let shape = widgetShape(for: visualSize)
+        let shape = widgetShape(for: lockedLayoutMode)
+        let iconInset = max(8, (unitSize - 28.0) / 2.0)
 
-        ZStack {
-            // Base glass button (single stable view tree across normal & edit mode)
-            Button {
-                guard !isEditing else { return }
-                trigger(definition)
-            } label: {
-                widgetCardInterior(size: visualSize, definition: definition)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: visualSize == .s1x1 ? .center : .topLeading)
-                    .padding(visualSize == .s1x1 ? 8 : 16)
-                    .contentShape(shape)
-                    .glassEffect(.regular.interactive(), in: shape)
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
-                Menu("调整尺寸", systemImage: "arrow.up.left.and.arrow.down.right") {
-                    ForEach(PartitionWidgetSize.allCases) { sz in
-                        Button {
-                            resizeWidget(id: item.id, to: sz)
-                        } label: {
-                            HStack {
-                                Text(sz.displayName)
-                                if item.size == sz {
-                                    Image(systemName: "checkmark")
-                                }
+        Button {
+            trigger(definition)
+        } label: {
+            widgetCardInterior(
+                size: lockedLayoutMode,
+                definition: definition,
+                unitSize: unitSize,
+                iconInset: iconInset
+            )
+            .frame(width: frameSize.width, height: frameSize.height, alignment: .topLeading)
+            .contentShape(shape)
+            .glassEffect(.regular.interactive(), in: shape)
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(!isEditing)
+        .contextMenu {
+            Menu("调整尺寸", systemImage: "arrow.up.left.and.arrow.down.right") {
+                ForEach(PartitionWidgetSize.allCases) { sz in
+                    Button {
+                        resizeWidget(id: item.id, to: sz)
+                    } label: {
+                        HStack {
+                            Text(sz.displayName)
+                            if item.size == sz {
+                                Image(systemName: "checkmark")
                             }
                         }
                     }
                 }
+            }
 
-                Button {
-                    withAnimation(.snappy(duration: 0.25)) {
-                        isEditing = true
-                    }
-                } label: {
-                    Label("编辑布局与拖动位置", systemImage: "slider.horizontal.3")
+            Button {
+                withAnimation(.snappy(duration: 0.25)) {
+                    isEditing = true
                 }
+            } label: {
+                Label("编辑布局与拖动位置", systemImage: "slider.horizontal.3")
+            }
 
-                Button(role: .destructive) {
+            Button(role: .destructive) {
+                withAnimation(.snappy(duration: 0.24)) {
+                    placedWidgets.removeAll { $0.id == item.id }
+                    persistWidgets(placedWidgets)
+                }
+            } label: {
+                Label("移除小组件", systemImage: "trash")
+            }
+        } preview: {
+            widgetCardInterior(
+                size: lockedLayoutMode,
+                definition: definition,
+                unitSize: unitSize,
+                iconInset: iconInset
+            )
+            .frame(width: frameSize.width, height: frameSize.height, alignment: .topLeading)
+            .background(.regularMaterial, in: shape)
+            .clipShape(shape)
+        }
+        // Outer non-glass overlays so delete badge & resize grip are NEVER covered by iOS 26 glass layers
+        .overlay(alignment: .topLeading) {
+            if isEditing {
+                Button {
                     withAnimation(.snappy(duration: 0.24)) {
                         placedWidgets.removeAll { $0.id == item.id }
                         persistWidgets(placedWidgets)
                     }
                 } label: {
-                    Label("移除小组件", systemImage: "trash")
+                    Image(systemName: "minus.circle.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.red)
+                        .background(Circle().fill(Color(.systemBackground)).padding(2))
                 }
-            } preview: {
-                widgetCardInterior(size: visualSize, definition: definition)
-                    .frame(width: frameSize.width, height: frameSize.height, alignment: visualSize == .s1x1 ? .center : .topLeading)
-                    .padding(visualSize == .s1x1 ? 8 : 16)
-                    .background(.regularMaterial, in: shape)
-                    .clipShape(shape)
+                .buttonStyle(.plain)
+                .offset(x: lockedLayoutMode == .s1x1 ? -3 : -5, y: lockedLayoutMode == .s1x1 ? -3 : -5)
+                .accessibilityLabel("移除\(definition.title)")
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
-
-            // Edit-mode top-leading remove badge (explicitly above card glass layer)
-            VStack {
-                HStack {
-                    Button {
-                        withAnimation(.snappy(duration: 0.24)) {
-                            placedWidgets.removeAll { $0.id == item.id }
-                            persistWidgets(placedWidgets)
-                        }
-                    } label: {
-                        Image(systemName: "minus.circle.fill")
-                            .font(.title3)
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, Color.secondary)
-                            .padding(4)
-                    }
-                    .buttonStyle(.plain)
-                    .offset(x: visualSize == .s1x1 ? -4 : -6, y: visualSize == .s1x1 ? -4 : -6)
-                    .accessibilityLabel("移除\(definition.title)")
-                    Spacer()
-                }
-                Spacer()
-            }
-            .zIndex(10)
-            .opacity(isEditing ? 1 : 0)
-            .allowsHitTesting(isEditing)
-
-            // Edit-mode bottom-trailing continuous resize grip
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    ControlCenterResizeGrip(isCircular: visualSize == .s1x1 || visualSize == .s2x1)
-                        .padding(visualSize == .s1x1 ? 4 : 8)
-                        .contentShape(Rectangle().inset(by: -8))
-                        .gesture(
-                            isEditing ? DragGesture(minimumDistance: 2)
-                                .onChanged { value in
-                                    if resizingWidgetID != item.id {
-                                        resizingWidgetID = item.id
-                                        resizeOriginSize = frameSize
-                                    }
-                                    guard let baseSize = resizeOriginSize else { return }
-                                    let maxW = totalWidth
-                                    let maxH = unitSize * 2.0 + spacing
-                                    let w = max(unitSize, min(maxW, baseSize.width + value.translation.width))
-                                    let h = max(unitSize, min(maxH, baseSize.height + value.translation.height))
-                                    liveResizeSize = CGSize(width: w, height: h)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if isEditing {
+                ControlCenterResizeGrip(isCircular: lockedLayoutMode == .s1x1 || lockedLayoutMode == .s2x1)
+                    .padding(lockedLayoutMode == .s1x1 ? 4 : 8)
+                    .contentShape(Rectangle().inset(by: -10))
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { value in
+                                if resizingWidgetID != item.id {
+                                    resizingWidgetID = item.id
+                                    resizeOriginSize = frameSize
+                                    resizeStartMode = item.size
                                 }
-                                .onEnded { _ in
-                                    let finalSize = liveResizeSize ?? frameSize
-                                    let snapped = Self.snappedSize(for: finalSize, unitSize: unitSize, spacing: spacing)
-                                    resizingWidgetID = nil
-                                    resizeOriginSize = nil
-                                    liveResizeSize = nil
-                                    resizeWidget(id: item.id, to: snapped)
-                                } : nil
-                        )
-                }
+                                guard let baseSize = resizeOriginSize else { return }
+                                let maxW = totalWidth
+                                let maxH = unitSize * 2.0 + spacing
+                                let w = max(unitSize, min(maxW, baseSize.width + value.translation.width))
+                                let h = max(unitSize, min(maxH, baseSize.height + value.translation.height))
+                                liveResizeSize = CGSize(width: w, height: h)
+                            }
+                            .onEnded { _ in
+                                let finalSize = liveResizeSize ?? frameSize
+                                let snapped = Self.snappedSize(for: finalSize, unitSize: unitSize, spacing: spacing)
+                                resizingWidgetID = nil
+                                resizeOriginSize = nil
+                                resizeStartMode = nil
+                                liveResizeSize = nil
+                                resizeWidget(id: item.id, to: snapped)
+                            }
+                    )
+                    .transition(.opacity)
             }
-            .zIndex(10)
-            .opacity(isEditing ? 1 : 0)
-            .allowsHitTesting(isEditing)
         }
     }
 
@@ -511,85 +510,53 @@ public struct PartitionHubView: View {
     @ViewBuilder
     private func widgetCardInterior(
         size: PartitionWidgetSize,
-        definition: PartitionWidgetDefinition
+        definition: PartitionWidgetDefinition,
+        unitSize: CGFloat,
+        iconInset: CGFloat
     ) -> some View {
-        switch size {
-        case .s1x1:
+        // Strict X × 4 grid-point alignment:
+        // Every card places its 28×28 icon at exact (x: iconInset, y: iconInset),
+        // which is the center of its top-left 1×1 grid cell across 1×1, 2×1, 2×2, and 4×2.
+        ZStack(alignment: .topLeading) {
             Image(systemName: definition.systemImage)
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 28, height: 28)
+                .offset(x: iconInset, y: iconInset)
                 .accessibilityLabel(definition.title)
 
-        case .s2x1:
-            HStack(spacing: 10) {
-                Image(systemName: definition.systemImage)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 28, height: 28)
-                Text(definition.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .frame(maxHeight: .infinity, alignment: .center)
+            switch size {
+            case .s1x1:
+                EmptyView()
 
-        case .s2x2:
-            VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: definition.systemImage)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 28, height: 28)
-                Spacer(minLength: 0)
+            case .s2x1:
                 Text(definition.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                if !definition.subtitle.isEmpty {
-                    Text(definition.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-            }
+                    .frame(maxHeight: .infinity, alignment: .center)
+                    .padding(.leading, iconInset + 28 + 10)
+                    .padding(.trailing, 16)
 
-        case .s4x2:
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: definition.systemImage)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 28, height: 28)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+            case .s2x2, .s4x2:
+                VStack(alignment: .leading, spacing: 3) {
+                    Spacer(minLength: 0)
+                    Text(definition.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !definition.subtitle.isEmpty {
+                        Text(definition.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                 }
-                Spacer(minLength: 0)
-                Text(definition.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if !definition.subtitle.isEmpty {
-                    Text(definition.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
+                .padding(.horizontal, iconInset)
+                .padding(.bottom, iconInset)
             }
         }
-    }
-
-    private static func visualMode(for size: CGSize, unitSize: CGFloat) -> PartitionWidgetSize {
-        let isTall = size.height > unitSize * 1.45
-        let isWide = size.width > unitSize * 1.45
-        let isFull = size.width > unitSize * 2.8
-        if isTall {
-            return isFull ? .s4x2 : .s2x2
-        } else {
-            return isWide ? .s2x1 : .s1x1
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private static func snappedSize(for size: CGSize, unitSize: CGFloat, spacing: CGFloat) -> PartitionWidgetSize {
@@ -607,7 +574,7 @@ public struct PartitionHubView: View {
 
     private func resizeWidget(id: String, to size: PartitionWidgetSize) {
         guard let idx = placedWidgets.firstIndex(where: { $0.id == id }) else { return }
-        withAnimation(.snappy(duration: 0.26)) {
+        withAnimation(.snappy(duration: 0.24)) {
             placedWidgets[idx].size = size
             persistWidgets(placedWidgets)
         }
@@ -696,17 +663,27 @@ public struct PartitionHubView: View {
         return GridLayoutResult(frames: frames, totalHeight: maxBottom, unitSize: unitSize)
     }
 
-    private static func hitTestSwapTarget(
+    private static func nearestSwapTarget(
         draggedID: String,
         draggedCenter: CGPoint,
-        frames: [String: CGRect]
+        frames: [String: CGRect],
+        unitSize: CGFloat
     ) -> String? {
+        var bestID: String?
+        var bestDistance: CGFloat = .greatestFiniteMagnitude
         for (id, rect) in frames where id != draggedID {
-            if rect.insetBy(dx: 6, dy: 6).contains(draggedCenter) {
+            if rect.contains(draggedCenter) {
                 return id
             }
+            let dx = rect.midX - draggedCenter.x
+            let dy = rect.midY - draggedCenter.y
+            let dist = hypot(dx, dy)
+            if dist < max(unitSize * 0.72, 48) && dist < bestDistance {
+                bestDistance = dist
+                bestID = id
+            }
         }
-        return nil
+        return bestID
     }
 
     // MARK: - HomeTab Mapping Helpers
@@ -776,7 +753,7 @@ private struct ControlCenterResizeGrip: View {
             }
         }
         .stroke(style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-        .foregroundStyle(.primary.opacity(0.65))
+        .foregroundStyle(.primary.opacity(0.85))
         .frame(width: 20, height: 20)
     }
 }

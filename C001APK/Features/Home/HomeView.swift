@@ -1075,11 +1075,11 @@ private struct HomeToolbarCategoryStrip: View {
                         } label: {
                             Text(item.title)
                                 .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                .foregroundStyle(isSelected ? Color(uiColor: .label) : Color(uiColor: .secondaryLabel))
                                 .lineLimit(1)
                                 .fixedSize()
-                                .padding(.horizontal, 12)
-                                .frame(height: 32)
+                                .padding(.horizontal, 10)
+                                .frame(height: 24)
                                 .background {
                                     if isSelected {
                                         Capsule()
@@ -1093,11 +1093,10 @@ private struct HomeToolbarCategoryStrip: View {
                         .id(item.id)
                     }
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 2)
             }
-            .frame(height: 40)
-            .clipShape(Capsule())
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .frame(maxWidth: 220, minHeight: 24, maxHeight: 24)
+            .clipped()
             .onAppear {
                 proxy.scrollTo(selection.id, anchor: .center)
             }
