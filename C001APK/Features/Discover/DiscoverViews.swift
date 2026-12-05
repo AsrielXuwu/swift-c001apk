@@ -3551,14 +3551,26 @@ public struct PageFeedView: View {
                             ) { scrolledTabID = $0 }
                         }
                     }
-                    .safeAreaBar(edge: .top, spacing: 0) {
-                        FloatingTabStrip(
+                }
+            }
+            .scrollClipDisabled()
+            .c001PageBackground()
+            .navigationTitle(subTabs.isEmpty ? title : "")
+            .navigationBarTitleDisplayMode(.inline)
+            .animation(.snappy(duration: 0.24), value: subTabs.isEmpty)
+            .toolbar {
+                if !subTabs.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ToolbarCategoryStrip(
                             items: subTabs,
                             selection: activeTab,
                             titleProvider: \.title,
+                            maxWidth: 236,
                             onSelect: { item in
                                 pagerAligner.clear()
-                                selectedTabID = item.id
+                                withAnimation(.snappy(duration: 0.24)) {
+                                    selectedTabID = item.id
+                                }
                             },
                             onReselect: { item in
                                 withAnimation(.snappy) {
@@ -3566,14 +3578,10 @@ public struct PageFeedView: View {
                                 }
                             }
                         )
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     }
                 }
-            }
-            .scrollClipDisabled()
-            .c001PageBackground()
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         appState.push(.scopedSearch(
@@ -3994,23 +4002,28 @@ public struct CoolPicView: View {
             .scrollPosition(id: $scrolledSort)
             .scrollClipDisabled()
             .c001PageBackground()
-            .safeAreaBar(edge: .top, spacing: 0) {
-                FloatingTabStrip(
-                    items: sortOptions,
-                    selection: selectedChoice,
-                    titleProvider: \.title,
-                    onSelect: { option in
-                        sortType = option.id
-                    },
-                    onReselect: { option in
-                        withAnimation(.snappy) {
-                            proxy.scrollTo("coolpic-top-\(option.id)", anchor: .top)
-                        }
-                    }
-                )
-            }
-            .navigationTitle("酷图")
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    ToolbarCategoryStrip(
+                        items: sortOptions,
+                        selection: selectedChoice,
+                        titleProvider: \.title,
+                        maxWidth: 260,
+                        onSelect: { option in
+                            withAnimation(.snappy(duration: 0.24)) {
+                                sortType = option.id
+                            }
+                        },
+                        onReselect: { option in
+                            withAnimation(.snappy) {
+                                proxy.scrollTo("coolpic-top-\(option.id)", anchor: .top)
+                            }
+                        }
+                    )
+                }
+            }
             .onChange(of: scrolledSort) { _, newValue in
                 if let newValue, newValue != sortType {
                     sortType = newValue
@@ -4621,27 +4634,34 @@ public struct ProductCategoryBrowserView: View {
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .c001PageBackground()
-            .safeAreaBar(edge: .top, spacing: 0) {
+            .navigationTitle(!isSearching && !groups.isEmpty ? "" : "数码品牌分类库")
+            .navigationBarTitleDisplayMode(.inline)
+            .animation(.snappy(duration: 0.24), value: !isSearching && !groups.isEmpty)
+            .toolbar {
                 if !isSearching && !groups.isEmpty {
-                    FloatingTabStrip(
-                        items: groups,
-                        selection: activeGroup,
-                        titleProvider: \.title,
-                        onSelect: { grp in
-                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                            selectedGroupID = grp.id
-                        },
-                        onReselect: { grp in
-                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                            withAnimation(.snappy) {
-                                proxy.scrollTo("pcat-top-\(grp.id)", anchor: .top)
+                    ToolbarItem(placement: .topBarLeading) {
+                        ToolbarCategoryStrip(
+                            items: groups,
+                            selection: activeGroup,
+                            titleProvider: \.title,
+                            maxWidth: 260,
+                            onSelect: { grp in
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                withAnimation(.snappy(duration: 0.24)) {
+                                    selectedGroupID = grp.id
+                                }
+                            },
+                            onReselect: { grp in
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                withAnimation(.snappy) {
+                                    proxy.scrollTo("pcat-top-\(grp.id)", anchor: .top)
+                                }
                             }
-                        }
-                    )
+                        )
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    }
                 }
             }
-            .navigationTitle("数码品牌分类库")
-            .navigationBarTitleDisplayMode(.inline)
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),

@@ -126,6 +126,7 @@ public struct SwipeDeckView: View {
         }
         .navigationTitle("刷动态")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(colorScheme, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
@@ -514,7 +515,7 @@ private struct SwipeFeedCardItemView: View {
                 )
             }
 
-            if isFrontCard && (showLive || showHDR || item.isGif || isLong) {
+            if showLive || showHDR || item.isGif || isLong {
                 HStack(spacing: 4) {
                     if showLive {
                         HStack(spacing: 2) {
@@ -550,6 +551,8 @@ private struct SwipeFeedCardItemView: View {
                 }
                 .padding(10)
                 .allowsHitTesting(false)
+                .opacity(isFrontCard ? 1 : 0)
+                .animation(.easeInOut(duration: 0.32), value: isFrontCard)
             }
         }
     }

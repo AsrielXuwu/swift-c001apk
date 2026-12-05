@@ -61,7 +61,7 @@ private enum PartitionWidgetCategory: String, CaseIterable, Identifiable {
 }
 
 private enum PartitionWidgetAction: Sendable {
-    case route(@Sendable () -> AppRoute)
+    case route(@Sendable (String) -> AppRoute)
     case rawLink(String, String)
     case homeTab(HomeDisplayTab)
 }
@@ -78,6 +78,7 @@ private struct PartitionWidgetDefinition: Identifiable, Sendable {
 
 public struct PartitionHubView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.zoomNamespace) private var zoomNamespace
 
     @State private var placedWidgets: [PlacedPartitionWidget] = Self.loadSavedWidgets()
     @State private var isEditing = false
@@ -133,7 +134,7 @@ public struct PartitionHubView: View {
     private var catalog: [PartitionWidgetDefinition] {
         var items: [PartitionWidgetDefinition] = [
             // 原分区入口
-            PartitionWidgetDefinition(id: "dig-lib", title: "数码分类库", subtitle: "品牌与机型大全", systemImage: "cpu", category: .partitions, defaultSize: .s2x2, action: .route { .productCategoryBrowser() }),
+            PartitionWidgetDefinition(id: "dig-lib", title: "数码分类库", subtitle: "品牌与机型大全", systemImage: "cpu", category: .partitions, defaultSize: .s2x2, action: .route { .productCategoryBrowser(transitionID: $0) }),
             PartitionWidgetDefinition(id: "dig-home", title: "数码广场", subtitle: "热门新机与到手价", systemImage: "iphone.gen3", category: .partitions, defaultSize: .s2x1, action: .rawLink("#/page?url=V10_DIGITAL_HOME&title=数码", "数码广场")),
             PartitionWidgetDefinition(id: "dig-review", title: "评测专区", subtitle: "深度开箱与横评", systemImage: "checkmark.seal", category: .partitions, defaultSize: .s2x1, action: .rawLink("#/board/数码测评", "评测专区")),
             PartitionWidgetDefinition(id: "dig-ershou", title: "好物推荐", subtitle: "精选好物与闲置", systemImage: "tag", category: .partitions, defaultSize: .s2x1, action: .rawLink("#/page?url=V11_FIND_GOOD_GOODS_HOME&title=好物推荐", "好物推荐")),
@@ -141,23 +142,23 @@ public struct PartitionHubView: View {
             PartitionWidgetDefinition(id: "com-rank", title: "酷安热榜", subtitle: "全站高能风向标", systemImage: "flame", category: .partitions, defaultSize: .s1x1, action: .rawLink("#/page?url=V9_HOME_TAB_RANKING&title=热榜", "酷安热榜")),
             PartitionWidgetDefinition(id: "com-dyh", title: "看看号", subtitle: "图文专栏与订阅", systemImage: "doc.richtext", category: .partitions, defaultSize: .s1x1, action: .rawLink("/user/dyhSubscribe", "看看号")),
             PartitionWidgetDefinition(id: "com-qa", title: "问答社区", subtitle: "购机求助互助", systemImage: "questionmark.bubble", category: .partitions, defaultSize: .s1x1, action: .rawLink("#/page?url=V9_HOME_TAB_WENDA&title=问答", "问答社区")),
-            PartitionWidgetDefinition(id: "com-coolpic", title: "酷图精选", subtitle: "壁纸与摄影作品", systemImage: "photo.on.rectangle.angled", category: .partitions, defaultSize: .s2x1, action: .route { .coolpic(tag: "全部") }),
+            PartitionWidgetDefinition(id: "com-coolpic", title: "酷图精选", subtitle: "壁纸与摄影作品", systemImage: "photo.on.rectangle.angled", category: .partitions, defaultSize: .s2x1, action: .route { .coolpic(tag: "全部", transitionID: $0) }),
             PartitionWidgetDefinition(id: "com-topic", title: "话题广场", subtitle: "全站兴趣圈子与讨论", systemImage: "number.circle", category: .partitions, defaultSize: .s4x2, action: .rawLink("#/page?url=V11_VERTICAL_TOPIC&title=话题广场", "话题广场")),
             PartitionWidgetDefinition(id: "act-goods", title: "好物榜单", subtitle: "真实买点推荐", systemImage: "bag", category: .partitions, defaultSize: .s1x1, action: .rawLink("#/page?url=V11_FIND_GOODS&title=好物", "好物")),
             PartitionWidgetDefinition(id: "act-events", title: "酷友圈活动", subtitle: "众测与有奖话题", systemImage: "flag.2.crossed", category: .partitions, defaultSize: .s1x1, action: .rawLink("/v6/event/list", "酷友圈活动")),
             PartitionWidgetDefinition(id: "act-apps", title: "应用中心", subtitle: "精品应用排行", systemImage: "app.badge.checkmark", category: .partitions, defaultSize: .s1x1, action: .rawLink("/v6/apk/index?apkType=1", "应用中心")),
             PartitionWidgetDefinition(id: "act-albums", title: "应用集", subtitle: "酷友精选合集", systemImage: "square.stack.3d.down.right", category: .partitions, defaultSize: .s1x1, action: .rawLink("/v6/album/list", "应用集")),
             PartitionWidgetDefinition(id: "act-games", title: "游戏中心", subtitle: "热门新游与独立游", systemImage: "gamecontroller", category: .partitions, defaultSize: .s1x1, action: .rawLink("/v6/apk/index?apkType=2", "游戏中心")),
-            PartitionWidgetDefinition(id: "tool-filter", title: "内容与关键词过滤", subtitle: "屏蔽词与黑名单", systemImage: "line.3.horizontal.decrease.circle", category: .partitions, defaultSize: .s2x1, action: .route { .contentFilterSettings() }),
+            PartitionWidgetDefinition(id: "tool-filter", title: "内容与关键词过滤", subtitle: "屏蔽词与黑名单", systemImage: "line.3.horizontal.decrease.circle", category: .partitions, defaultSize: .s2x1, action: .route { .contentFilterSettings(transitionID: $0) }),
 
             // 我的内容全部入口
-            PartitionWidgetDefinition(id: "my-follow", title: "我的关注", subtitle: "动态与板块", systemImage: "person.2", category: .myContent, defaultSize: .s2x1, action: .route { .followFeed() }),
-            PartitionWidgetDefinition(id: "my-favorites", title: "我的收藏", subtitle: "本地与云端收藏夹", systemImage: "star", category: .myContent, defaultSize: .s1x1, action: .route { .favorites() }),
-            PartitionWidgetDefinition(id: "my-history", title: "浏览历史", subtitle: "跨设备浏览足迹", systemImage: "clock", category: .myContent, defaultSize: .s1x1, action: .route { .history() }),
-            PartitionWidgetDefinition(id: "my-localfollow", title: appState.accounts.isLoggedIn ? "悄悄关注" : "本机关注", subtitle: "\(appState.localFollow.users.count) 位关注对象", systemImage: "person.badge.shield.checkmark", category: .myContent, defaultSize: .s2x1, action: .route { .localFollowList() }),
-            PartitionWidgetDefinition(id: "my-visits", title: "我的常去", subtitle: "最近常逛板块", systemImage: "location", category: .myContent, defaultSize: .s1x1, action: .route { .myRecentVisits() }),
-            PartitionWidgetDefinition(id: "my-likes", title: "我的赞", subtitle: "赞过的动态", systemImage: "hand.thumbsup", category: .myContent, defaultSize: .s1x1, action: .route { .myLikes() }),
-            PartitionWidgetDefinition(id: "my-replies", title: "我的回复", subtitle: "评论与互动", systemImage: "bubble.left.and.bubble.right", category: .myContent, defaultSize: .s1x1, action: .route { .myReplies() })
+            PartitionWidgetDefinition(id: "my-follow", title: "我的关注", subtitle: "动态与板块", systemImage: "person.2", category: .myContent, defaultSize: .s2x1, action: .route { .followFeed(transitionID: $0) }),
+            PartitionWidgetDefinition(id: "my-favorites", title: "我的收藏", subtitle: "本地与云端收藏夹", systemImage: "star", category: .myContent, defaultSize: .s1x1, action: .route { .favorites(transitionID: $0) }),
+            PartitionWidgetDefinition(id: "my-history", title: "浏览历史", subtitle: "跨设备浏览足迹", systemImage: "clock", category: .myContent, defaultSize: .s1x1, action: .route { .history(transitionID: $0) }),
+            PartitionWidgetDefinition(id: "my-localfollow", title: appState.accounts.isLoggedIn ? "悄悄关注" : "本机关注", subtitle: "\(appState.localFollow.users.count) 位关注对象", systemImage: "person.badge.shield.checkmark", category: .myContent, defaultSize: .s2x1, action: .route { .localFollowList(transitionID: $0) }),
+            PartitionWidgetDefinition(id: "my-visits", title: "我的常去", subtitle: "最近常逛板块", systemImage: "location", category: .myContent, defaultSize: .s1x1, action: .route { .myRecentVisits(transitionID: $0) }),
+            PartitionWidgetDefinition(id: "my-likes", title: "我的赞", subtitle: "赞过的动态", systemImage: "hand.thumbsup", category: .myContent, defaultSize: .s1x1, action: .route { .myLikes(transitionID: $0) }),
+            PartitionWidgetDefinition(id: "my-replies", title: "我的回复", subtitle: "评论与互动", systemImage: "bubble.left.and.bubble.right", category: .myContent, defaultSize: .s1x1, action: .route { .myReplies(transitionID: $0) })
         ]
 
         // 首页全部频道（含云端同步频道）
@@ -433,7 +434,7 @@ public struct PartitionHubView: View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         Button {
-            trigger(definition)
+            trigger(definition, transitionID: "partition-widget-\(item.id)")
         } label: {
             widgetCardInterior(
                 size: displayMode,
@@ -444,6 +445,7 @@ public struct PartitionHubView: View {
             .frame(width: frameSize.width, height: frameSize.height, alignment: .topLeading)
             .c001CardStyle(cornerRadius: cornerRadius)
             .contentShape(shape)
+            .applyZoomSource(id: "partition-widget-\(item.id)", in: zoomNamespace, cornerRadius: cornerRadius)
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!isEditing)
@@ -546,7 +548,7 @@ public struct PartitionHubView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .frame(height: unitSize, alignment: .center)
-                    .padding(.leading, iconInset + 34 + 10)
+                    .padding(.leading, iconInset + 34 + iconInset)
                     .padding(.trailing, 16)
                     .transition(.opacity)
             } else if size == .s2x2 || size == .s4x2 {
@@ -585,12 +587,12 @@ public struct PartitionHubView: View {
         }
     }
 
-    private func trigger(_ definition: PartitionWidgetDefinition) {
+    private func trigger(_ definition: PartitionWidgetDefinition, transitionID: String) {
         switch definition.action {
         case let .route(builder):
-            appState.push(builder())
+            appState.push(builder(transitionID))
         case let .rawLink(link, title):
-            appState.openRawLink(link, title: title, transitionID: nil)
+            appState.openRawLink(link, title: title, transitionID: transitionID)
         case let .homeTab(dTab):
             appState.homeSelectedDisplayTabID = dTab.id
             if case let .builtin(tab) = dTab {
@@ -718,9 +720,9 @@ public struct PartitionHubView: View {
         switch tab {
         case .headline: return .rawLink("/main/headline", "头条")
         case .topic: return .rawLink("#/page?url=V11_VERTICAL_TOPIC&title=话题", "话题")
-        case .product: return .route { .productCategoryBrowser() }
+        case .product: return .route { .productCategoryBrowser(transitionID: $0) }
         case .dyh: return .rawLink("/user/dyhSubscribe", "看看号")
-        case .coolpic: return .route { .coolpic(tag: "全部") }
+        case .coolpic: return .route { .coolpic(tag: "全部", transitionID: $0) }
         case .secondHand: return .rawLink("#/page?url=V11_FIND_GOOD_GOODS_HOME&title=好物推荐", "好物推荐")
         case .review: return .rawLink("#/board/数码测评", "评测")
         case .goods: return .rawLink("#/page?url=V11_FIND_GOODS&title=好物", "好物")
@@ -728,7 +730,7 @@ public struct PartitionHubView: View {
         case .app: return .rawLink("/v6/apk/index?apkType=1", "应用")
         case .game: return .rawLink("/v6/apk/index?apkType=2", "游戏")
         case .album: return .rawLink("/v6/album/list", "应用集")
-        case .follow: return .route { .followFeed() }
+        case .follow: return .route { .followFeed(transitionID: $0) }
         case .feed, .hot, .none: return .homeTab(displayTab)
         }
     }

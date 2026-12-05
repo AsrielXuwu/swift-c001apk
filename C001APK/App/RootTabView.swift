@@ -116,7 +116,6 @@ public struct RootTabView: View {
         case .home:
             NavigationStack(path: state.homeNavigationPath) {
                 HomeView()
-                    .c001NativeTopBar()
                     .navigationDestination(for: AppRoute.self, destination: destinationView)
             }
         case .partition:

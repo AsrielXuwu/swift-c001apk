@@ -87,6 +87,109 @@ public struct FloatingTabStrip<Item: Identifiable & Hashable>: View where Item.I
     }
 }
 
+
+/// Native top-bar horizontal category strip designed for `ToolbarItem(placement: .topBarLeading)`.
+/// Relies on the system iOS 26 navigation bar glass platter for native morphing transitions across Push/Pop.
+public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
+    public let items: [Item]
+    public let selection: Item?
+    public let titleProvider: (Item) -> String
+    public var badgeProvider: ((Item) -> Int)?
+    public var badgeRevision: Int
+    public var maxWidth: CGFloat
+    public var onSelect: (Item) -> Void
+    public var onReselect: ((Item) -> Void)?
+
+    @Namespace private var pillNamespace
+
+    public init(
+        items: [Item],
+        selection: Item?,
+        titleProvider: @escaping (Item) -> String,
+        badgeProvider: ((Item) -> Int)? = nil,
+        badgeRevision: Int = 0,
+        maxWidth: CGFloat = 256,
+        onSelect: @escaping (Item) -> Void,
+        onReselect: ((Item) -> Void)? = nil
+    ) {
+        self.items = items
+        self.selection = selection
+        self.titleProvider = titleProvider
+        self.badgeProvider = badgeProvider
+        self.badgeRevision = badgeRevision
+        self.maxWidth = maxWidth
+        self.onSelect = onSelect
+        self.onReselect = onReselect
+    }
+
+    public var body: some View {
+        let _ = badgeRevision
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(items) { item in
+                        let isSelected = (selection?.id == item.id)
+                        let unreadCount = badgeProvider?(item) ?? 0
+                        Button {
+                            if isSelected {
+                                onReselect?(item)
+                            } else {
+                                withAnimation(.snappy(duration: 0.24)) {
+                                    onSelect(item)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(titleProvider(item))
+                                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? Color(uiColor: .label) : Color(uiColor: .secondaryLabel))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                if unreadCount > 0 {
+                                    Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
+                                        .font(.caption2.weight(.bold))
+                                        .monospacedDigit()
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.red, in: Capsule())
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(Color.primary.opacity(0.12))
+                                        .matchedGeometryEffect(id: "toolbar-cat-pill", in: pillNamespace)
+                                }
+                            }
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .id(item.id)
+                    }
+                }
+                .padding(.horizontal, 2)
+                .animation(.snappy(duration: 0.24), value: selection?.id)
+            }
+            .frame(maxWidth: maxWidth, minHeight: 36, maxHeight: 36)
+            .clipShape(Capsule())
+            .onAppear {
+                if let id = selection?.id {
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
+            .onChange(of: selection?.id) { _, newID in
+                guard let newID else { return }
+                withAnimation(.snappy(duration: 0.24)) {
+                    proxy.scrollTo(newID, anchor: .center)
+                }
+            }
+        }
+    }
+}
+
 /// Compact circular avatar + two-line metadata + capsule follow button for collapsed navigation toolbars.
 /// Uses positive internal padding so all elements remain strictly inside the iOS 26 UINavigationBar capsule platter.
 public struct CollapsedNavEntityToolbar: ToolbarContent {

@@ -110,13 +110,17 @@ public struct HomeView: View {
                     homeAvatarMenuButton
                 }
 
-                ToolbarItem(placement: .principal) {
-                    HomeToolbarCategoryStrip(
+                ToolbarItem(placement: .topBarLeading) {
+                    ToolbarCategoryStrip(
                         items: displayTabs,
                         selection: activeDisplayTab,
+                        titleProvider: \.title,
+                        maxWidth: 252,
                         onSelect: { tab in
-                            pendingAlignmentTab = nil
-                            selectedDisplayTab = tab
+                            withAnimation(.snappy(duration: 0.24)) {
+                                pendingAlignmentTab = nil
+                                selectedDisplayTab = tab
+                            }
                         },
                         onReselect: { tab in
                             withAnimation(.snappy) {
@@ -527,7 +531,7 @@ public struct HomeView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 0).id("home-top-\(HomeDisplayTab.builtin(tab).id)")
+                    Color.clear.frame(height: 6).id("home-top-\(HomeDisplayTab.builtin(tab).id)")
                     LazyVStack(spacing: 10) {
                         if (!hasLoaded || isLoading) && rows.isEmpty {
                             ProgressView()
@@ -590,7 +594,7 @@ public struct HomeView: View {
             .refreshable {
                 await viewModel.loadInitial(tab: tab, appState: appState, force: true)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollEdgeEffectStyle(.automatic, for: .top)
         }
     }
     @ViewBuilder
@@ -601,7 +605,7 @@ public struct HomeView: View {
 
         ScrollView {
             VStack(spacing: 0) {
-                Color.clear.frame(height: 0).id("home-top-\(HomeDisplayTab.server(tab).id)")
+                Color.clear.frame(height: 6).id("home-top-\(HomeDisplayTab.server(tab).id)")
                 LazyVStack(spacing: 10) {
                     if isLoading && rows.isEmpty {
                         ProgressView()
@@ -663,7 +667,7 @@ public struct HomeView: View {
         .refreshable {
             await viewModel.loadInitialServerTab(tab, appState: appState, force: true)
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
     }
 
     private struct HomePagerGeometry: Equatable {
@@ -1052,61 +1056,3 @@ private struct HomePublishFAB: View {
 }
 
 
-private struct HomeToolbarCategoryStrip: View {
-    let items: [HomeDisplayTab]
-    let selection: HomeDisplayTab
-    let onSelect: (HomeDisplayTab) -> Void
-    let onReselect: (HomeDisplayTab) -> Void
-
-    @Namespace private var pillNamespace
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    ForEach(items) { item in
-                        let isSelected = (item == selection)
-                        Button {
-                            if isSelected {
-                                onReselect(item)
-                            } else {
-                                onSelect(item)
-                            }
-                        } label: {
-                            Text(item.title)
-                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? Color(uiColor: .label) : Color(uiColor: .secondaryLabel))
-                                .lineLimit(1)
-                                .fixedSize()
-                                .padding(.horizontal, 10)
-                                .frame(height: 36)
-                                .background {
-                                    if isSelected {
-                                        Capsule()
-                                            .fill(Color.primary.opacity(0.12))
-                                            .matchedGeometryEffect(id: "home-toolbar-cat-pill", in: pillNamespace)
-                                    }
-                                }
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .id(item.id)
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
-            .frame(minWidth: 160, idealWidth: 280, maxWidth: .infinity, minHeight: 44, maxHeight: 44)
-            .clipShape(Capsule())
-            .contentShape(Capsule())
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .onAppear {
-                proxy.scrollTo(selection.id, anchor: .center)
-            }
-            .onChange(of: selection) { _, newValue in
-                withAnimation(.snappy(duration: 0.24)) {
-                    proxy.scrollTo(newValue.id, anchor: .center)
-                }
-            }
-        }
-    }
-}
