@@ -124,7 +124,7 @@ public struct SwipeDeckView: View {
 
                                 guard canDragCardFromStart else { return }
                                 let dx = value.translation.width
-                                let rawStep = -dx / max(220, cardWidth * 0.72)
+                                let rawStep = -dx / max(220, cardWidth * 0.86)
                                 if deckPhase <= 0.01 && rawStep < 0 {
                                     dragProgress = max(-0.26, rawStep * 0.35)
                                 } else if Int(deckPhase.rounded()) >= viewModel.cards.count - 1 && rawStep > 0 {
@@ -157,7 +157,7 @@ public struct SwipeDeckView: View {
                                 let currentCombined = clampedPhase(maxIndex: max(0, viewModel.cards.count - 1))
                                 deckPhase = currentCombined
                                 dragProgress = 0
-                                withAnimation(.interpolatingSpring(stiffness: 210, damping: 24)) {
+                                withAnimation(.interpolatingSpring(stiffness: 260, damping: 28)) {
                                     deckPhase = CGFloat(targetIndex)
                                 }
                                 viewModel.currentIndex = targetIndex
@@ -618,63 +618,23 @@ private struct SwipeCardOrbitalMotionModifier: ViewModifier, @MainActor Animatab
 
     func body(content: Content) -> some View {
         let t = CGFloat(slot) - phase
-        let isFront = abs(t) < 0.35
-        let geometry = cardGeometry(for: t)
+        let absT = abs(t)
+        let isFront = absT < 0.35
+        let stride = max(220, cardWidth * 0.86)
+        let x = t * stride
+        let y = absT * 6.0
+        let scale = max(0.84, 1.0 - min(1.2, absT) * 0.14)
+        let blurRadius: CGFloat = absT > 0.04 ? min(4.5, absT * 4.5) : 0
+        let opacity = max(0.0, 1.0 - max(0.0, Double(absT) - 0.85) * 0.8)
+        let zIndex = 100.0 - Double(absT) * 20.0
 
         content
-            .scaleEffect(geometry.scale)
-            .rotationEffect(.degrees(geometry.angle))
-            .offset(x: geometry.x, y: geometry.y)
-            .opacity(geometry.opacity)
-            .zIndex(geometry.zIndex)
+            .scaleEffect(scale)
+            .offset(x: x, y: y)
+            .blur(radius: blurRadius)
+            .opacity(opacity)
+            .zIndex(zIndex)
             .allowsHitTesting(isFront)
-    }
-
-    private struct CardGeometry {
-        let x: CGFloat
-        let y: CGFloat
-        let scale: CGFloat
-        let angle: Double
-        let opacity: Double
-        let zIndex: Double
-    }
-
-    private func cardGeometry(for t: CGFloat) -> CardGeometry {
-        if t < 0 {
-            if t >= -1.0 {
-                let p = -t
-                let swingOut = sin(p * .pi)
-                let tuckRatio = min(1.0, max(0.0, (p - 0.5) * 2.0))
-                let x = (-swingOut * cardWidth * 0.72) + (tuckRatio * -18)
-                let y = (p * 12.0) + (tuckRatio * 4.0)
-                let scale = 1.0 - (0.06 * p)
-                let angle = Double(-swingOut * 9.5) + (Double(tuckRatio) * -4.2)
-                let zIndex: Double = p < 0.48 ? 100.0 : 40.0
-                let opacity = 1.0 - Double(tuckRatio) * 0.12
-                return CardGeometry(x: x, y: y, scale: scale, angle: angle, opacity: opacity, zIndex: zIndex)
-            } else {
-                let recede = min(1.0, max(0.0, -t - 1.0))
-                return CardGeometry(
-                    x: -18 - recede * 8,
-                    y: 16 + recede * 8,
-                    scale: 0.94 - recede * 0.05,
-                    angle: -4.2 - Double(recede) * 2.2,
-                    opacity: max(0.0, 0.88 * (1.0 - Double(recede))),
-                    zIndex: 20.0 - Double(recede)
-                )
-            }
-        } else {
-            let capped = min(2.0, t)
-            let fade = t <= 1.2 ? 1.0 : max(0.0, 1.0 - Double((t - 1.2) / 0.8))
-            return CardGeometry(
-                x: capped * 17.0,
-                y: capped * 18.0,
-                scale: 1.0 - capped * 0.058,
-                angle: Double(capped) * 4.2,
-                opacity: t <= 1.0 ? 1.0 - Double(capped) * 0.04 : 0.96 * fade,
-                zIndex: 80.0 - Double(capped) * 15.0
-            )
-        }
     }
 }
 

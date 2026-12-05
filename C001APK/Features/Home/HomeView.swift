@@ -50,14 +50,11 @@ public struct HomeView: View {
             )
             .c001PageBackground()
             .safeAreaBar(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    floatingCategoryStrip(displayTabs: displayTabs, activeTab: activeDisplayTab, proxy: proxy)
-                    if case let .builtin(builtinTab) = activeDisplayTab {
-                        if builtinTab == .follow {
-                            followSegmentStrip(proxy: proxy)
-                        } else if let subCategories = viewModel.subCategoriesByTab[builtinTab], !subCategories.isEmpty {
-                            subCategoryStrip(categories: subCategories, for: builtinTab)
-                        }
+                if case let .builtin(builtinTab) = activeDisplayTab {
+                    if builtinTab == .follow {
+                        followSegmentStrip(proxy: proxy)
+                    } else if let subCategories = viewModel.subCategoriesByTab[builtinTab], !subCategories.isEmpty {
+                        subCategoryStrip(categories: subCategories, for: builtinTab)
                     }
                 }
             }
@@ -105,50 +102,31 @@ public struct HomeView: View {
                     .padding(.bottom, 12 + missingTabInset)
                 }
             }
-            .navigationTitle("酷安")
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let active = appState.accounts.activeAccount {
-                    let avatarURL = appState.currentUserProfile?.avatar ?? active.avatar
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            appState.push(.user(
-                                uid: active.uid,
-                                initialUsername: appState.currentUserProfile?.username ?? active.displayName,
-                                initialAvatar: avatarURL,
-                                transitionID: nil
-                            ))
-                        } label: {
-                            AvatarView(url: avatarURL, size: 28)
-                        }
-                        .accessibilityLabel("个人主页")
-                    }
-                } else {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            appState.showLoginSheet = true
-                        } label: {
-                            Image(systemName: "person.crop.circle")
-                        }
-                        .accessibilityLabel("登录")
-                    }
-                }
-
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showTabEditor = true
-                    } label: {
-                        Label("编辑分类", systemImage: "slider.horizontal.3")
-                    }
+                    homeAvatarMenuButton
                 }
 
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        appState.push(.page(link: "/main/headline", title: "头条"))
-                    } label: {
-                        Label("头条", systemImage: "newspaper")
-                    }
+                ToolbarItem(placement: .principal) {
+                    HomeToolbarCategoryStrip(
+                        items: displayTabs,
+                        selection: activeDisplayTab,
+                        onSelect: { tab in
+                            pendingAlignmentTab = nil
+                            selectedDisplayTab = tab
+                        },
+                        onReselect: { tab in
+                            withAnimation(.snappy) {
+                                proxy.scrollTo("home-top-\(tab.id)", anchor: .top)
+                                fabState.expandForScrollToTop(pageID: tab.id)
+                            }
+                        }
+                    )
+                }
 
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         appState.push(.messages)
                     } label: {
@@ -206,6 +184,12 @@ public struct HomeView: View {
                 }
             }
             .onAppear {
+                let accountAvatars = appState.accounts.accounts.map(\.avatar).filter { !$0.isEmpty }
+                if !accountAvatars.isEmpty {
+                    Task(priority: .background) {
+                        await ImagePipeline.shared.preheat(urls: accountAvatars, maxPixelSize: 120)
+                    }
+                }
                 let target = resolvedInitialTab
                 if selectedDisplayTab != target {
                     selectedDisplayTab = target
@@ -383,26 +367,137 @@ public struct HomeView: View {
         )
     }
 
-    private func floatingCategoryStrip(
-        displayTabs: [HomeDisplayTab],
-        activeTab: HomeDisplayTab,
-        proxy: ScrollViewProxy
-    ) -> some View {
-        FloatingTabStrip(
-            items: displayTabs,
-            selection: activeTab,
-            titleProvider: \.title,
-            onSelect: { tab in
-                pendingAlignmentTab = nil
-                selectedDisplayTab = tab
-            },
-            onReselect: { tab in
-                withAnimation(.snappy) {
-                    proxy.scrollTo("home-top-\(tab.id)", anchor: .top)
-                    fabState.expandForScrollToTop(pageID: tab.id)
+    @ViewBuilder
+    private var homeAvatarMenuButton: some View {
+        Group {
+            if let active = appState.accounts.activeAccount {
+                let avatarURL = appState.currentUserProfile?.avatar ?? active.avatar
+                Button {
+                    appState.push(.user(
+                        uid: active.uid,
+                        initialUsername: appState.currentUserProfile?.username ?? active.displayName,
+                        initialAvatar: avatarURL,
+                        transitionID: nil
+                    ))
+                } label: {
+                    AvatarView(url: avatarURL, size: 28)
+                }
+                .accessibilityLabel("个人主页")
+            } else {
+                Button {
+                    appState.showLoginSheet = true
+                } label: {
+                    Image(systemName: "person.crop.circle")
+                }
+                .accessibilityLabel("登录")
+            }
+        }
+        .contextMenu {
+            Section("快捷功能") {
+                Button {
+                    appState.push(.page(link: "/main/headline", title: "头条"))
+                } label: {
+                    Label("头条", systemImage: "newspaper")
+                }
+
+                Button {
+                    showTabEditor = true
+                } label: {
+                    Label("编辑主页分类", systemImage: "slider.horizontal.3")
                 }
             }
-        )
+
+            Section("我的内容") {
+                Button {
+                    appState.push(.followFeed())
+                } label: {
+                    Label("我的关注（动态与板块）", systemImage: "person.2")
+                }
+
+                Button {
+                    appState.push(.favorites())
+                } label: {
+                    Label("我的收藏", systemImage: "star")
+                }
+
+                Button {
+                    appState.push(.history())
+                } label: {
+                    Label("浏览历史", systemImage: "clock")
+                }
+
+                Button {
+                    appState.push(.localFollowList())
+                } label: {
+                    Label(appState.accounts.isLoggedIn ? "悄悄关注" : "本机关注", systemImage: "person.badge.shield.checkmark")
+                }
+
+                Button {
+                    appState.push(.myRecentVisits())
+                } label: {
+                    Label("我的常去", systemImage: "location")
+                }
+
+                Button {
+                    appState.push(.myLikes())
+                } label: {
+                    Label("我的赞", systemImage: "hand.thumbsup")
+                }
+
+                Button {
+                    appState.push(.myReplies())
+                } label: {
+                    Label("我的回复", systemImage: "bubble.left.and.bubble.right")
+                }
+            }
+
+            if !appState.accounts.accounts.isEmpty {
+                Section("切换账号") {
+                    ForEach(appState.accounts.accounts) { account in
+                        let isCurrent = (appState.accounts.activeUID == account.uid && !account.needsRelogin)
+                        Button {
+                            if account.needsRelogin {
+                                appState.showLoginSheet = true
+                            } else if !isCurrent {
+                                Task {
+                                    do {
+                                        try await appState.accounts.switchTo(uid: account.uid)
+                                        appState.notifyAccountSessionChanged()
+                                        appState.showToast("已切换到 \(account.displayName)")
+                                    } catch {
+                                        appState.showToast(error.localizedDescription)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                if let cached = ImagePipeline.cachedImageSync(urlString: account.avatar, maxPixelSize: 120) {
+                                    Image(uiImage: Self.circularMenuAvatar(cached.image))
+                                } else {
+                                    Image(systemName: "person.crop.circle")
+                                }
+                                Text(isCurrent ? "\(account.displayName)（当前）" : account.displayName)
+                            }
+                        }
+                    }
+
+                    Button {
+                        appState.push(.accounts())
+                    } label: {
+                        Label("账号管理", systemImage: "person.2.badge.key")
+                    }
+                }
+            }
+        }
+    }
+
+    private static func circularMenuAvatar(_ image: UIImage) -> UIImage {
+        let size = CGSize(width: 24, height: 24)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).addClip()
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }.withRenderingMode(.alwaysOriginal)
     }
 
     @ViewBuilder
@@ -952,85 +1047,64 @@ private struct HomePublishFAB: View {
     }
 }
 
-/// Explicitly binds the active vertical UIScrollView to its NavigationStack child UIViewController's
-/// `setContentScrollView(_:for: .bottom)` while keeping `HStack(spacing: 0)` intact.
-struct ActiveContentScrollViewBinder: UIViewControllerRepresentable {
-    let isActive: Bool
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
+private struct HomeToolbarCategoryStrip: View {
+    let items: [HomeDisplayTab]
+    let selection: HomeDisplayTab
+    let onSelect: (HomeDisplayTab) -> Void
+    let onReselect: (HomeDisplayTab) -> Void
 
-    func makeUIViewController(context: Context) -> BinderViewController {
-        let controller = BinderViewController()
-        controller.onLayoutOrAppear = { [weak coordinator = context.coordinator, weak controller] in
-            guard let controller else { return }
-            coordinator?.sync(from: controller, isActive: isActive)
-        }
-        return controller
-    }
+    @Namespace private var pillNamespace
 
-    func updateUIViewController(_ uiViewController: BinderViewController, context: Context) {
-        uiViewController.onLayoutOrAppear = { [weak coordinator = context.coordinator, weak uiViewController] in
-            guard let uiViewController else { return }
-            coordinator?.sync(from: uiViewController, isActive: isActive)
-        }
-        context.coordinator.sync(from: uiViewController, isActive: isActive)
-    }
-
-    @MainActor
-    final class Coordinator {
-        func sync(from vc: UIViewController, isActive: Bool) {
-            guard let scrollView = enclosingVerticalScrollView(for: vc.view) else { return }
-            scrollView.scrollsToTop = isActive
-
-            if isActive, let navChild = enclosingNavigationChild(for: vc) {
-                if navChild.contentScrollView(for: .bottom) !== scrollView {
-                    navChild.setContentScrollView(scrollView, for: .bottom)
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                GlassEffectContainer(spacing: 4) {
+                    HStack(spacing: 4) {
+                        ForEach(items) { item in
+                            let isSelected = (item == selection)
+                            Button {
+                                if isSelected {
+                                    onReselect(item)
+                                } else {
+                                    onSelect(item)
+                                }
+                            } label: {
+                                Text(item.title)
+                                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5)
+                                    .background {
+                                        if isSelected {
+                                            Capsule()
+                                                .fill(Color.primary.opacity(0.08))
+                                                .matchedGeometryEffect(id: "home-toolbar-cat-pill", in: pillNamespace)
+                                        }
+                                    }
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .id(item.id)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 3)
+                }
+                .glassEffect(.regular.interactive(), in: .capsule)
+            }
+            .scrollClipDisabled()
+            .frame(maxWidth: 260)
+            .onAppear {
+                proxy.scrollTo(selection.id, anchor: .center)
+            }
+            .onChange(of: selection) { _, newValue in
+                withAnimation(.snappy(duration: 0.24)) {
+                    proxy.scrollTo(newValue.id, anchor: .center)
                 }
             }
-        }
-
-        private func enclosingVerticalScrollView(for view: UIView?) -> UIScrollView? {
-            var current = view?.superview
-            while let candidate = current {
-                if let sv = candidate as? UIScrollView {
-                    return sv
-                }
-                current = candidate.superview
-            }
-            return nil
-        }
-
-        private func enclosingNavigationChild(for vc: UIViewController) -> UIViewController? {
-            var current: UIViewController? = vc
-            while let candidate = current {
-                if candidate.parent is UINavigationController {
-                    return candidate
-                }
-                current = candidate.parent
-            }
-            return nil
-        }
-    }
-
-    final class BinderViewController: UIViewController {
-        var onLayoutOrAppear: (@MainActor () -> Void)?
-
-        override func viewDidLoad() {
-            super.viewDidLoad()
-            view.backgroundColor = .clear
-            view.isUserInteractionEnabled = false
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            onLayoutOrAppear?()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            onLayoutOrAppear?()
         }
     }
 }

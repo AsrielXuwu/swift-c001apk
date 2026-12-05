@@ -543,3 +543,91 @@ public final class HorizontalPagerAligner {
         }
     }
 }
+
+/// Explicitly binds the active vertical UIScrollView to its NavigationStack child UIViewController's
+/// `setContentScrollView(_:for: .bottom)` so iOS 26 `.tabBarMinimizeBehavior(.onScrollDown)`
+/// always tracks the currently active tab's vertical scroll view.
+public struct ActiveContentScrollViewBinder: UIViewControllerRepresentable {
+    public let isActive: Bool
+
+    public init(isActive: Bool) {
+        self.isActive = isActive
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    public func makeUIViewController(context: Context) -> BinderViewController {
+        let controller = BinderViewController()
+        controller.onLayoutOrAppear = { [weak coordinator = context.coordinator, weak controller] in
+            guard let controller else { return }
+            coordinator?.sync(from: controller, isActive: isActive)
+        }
+        return controller
+    }
+
+    public func updateUIViewController(_ uiViewController: BinderViewController, context: Context) {
+        uiViewController.onLayoutOrAppear = { [weak coordinator = context.coordinator, weak uiViewController] in
+            guard let uiViewController else { return }
+            coordinator?.sync(from: uiViewController, isActive: isActive)
+        }
+        context.coordinator.sync(from: uiViewController, isActive: isActive)
+    }
+
+    @MainActor
+    public final class Coordinator {
+        func sync(from vc: UIViewController, isActive: Bool) {
+            guard let scrollView = enclosingVerticalScrollView(for: vc.view) else { return }
+            scrollView.scrollsToTop = isActive
+
+            if isActive, let navChild = enclosingNavigationChild(for: vc) {
+                if navChild.contentScrollView(for: .bottom) !== scrollView {
+                    navChild.setContentScrollView(scrollView, for: .bottom)
+                }
+            }
+        }
+
+        private func enclosingVerticalScrollView(for view: UIView?) -> UIScrollView? {
+            var current = view?.superview
+            while let candidate = current {
+                if let sv = candidate as? UIScrollView {
+                    return sv
+                }
+                current = candidate.superview
+            }
+            return nil
+        }
+
+        private func enclosingNavigationChild(for vc: UIViewController) -> UIViewController? {
+            var current: UIViewController? = vc
+            while let candidate = current {
+                if candidate.parent is UINavigationController {
+                    return candidate
+                }
+                current = candidate.parent
+            }
+            return nil
+        }
+    }
+
+    public final class BinderViewController: UIViewController {
+        var onLayoutOrAppear: (@MainActor () -> Void)?
+
+        public override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+
+        public override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            onLayoutOrAppear?()
+        }
+
+        public override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            onLayoutOrAppear?()
+        }
+    }
+}
