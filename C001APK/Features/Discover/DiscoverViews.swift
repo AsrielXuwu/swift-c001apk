@@ -530,7 +530,7 @@ public struct TopicDetailView: View {
                   !loadedTabs.contains(tabItem.id),
                   !loadingTabs.contains(tabItem.id),
                   !failedTabs.contains(tabItem.id) else { return }
-            await reloadFeeds(for: tabItem, force: false)
+            Task { await reloadFeeds(for: tabItem, force: false) }
         }
         .refreshable {
             if var fetched = try? await API.topicDetail(tag: tag) {
@@ -1159,7 +1159,7 @@ public struct ProductDetailView: View {
                   !loadedTabs.contains(chip.id),
                   !loadingTabs.contains(chip.id),
                   !failedTabs.contains(chip.id) else { return }
-            await reloadFeeds(for: chip.id, force: false)
+            Task { await reloadFeeds(for: chip.id, force: false) }
         }
         .refreshable {
             await reloadAll()
