@@ -3478,15 +3478,35 @@ public struct PageFeedView: View {
     @State private var hasInitialized = false
     @State private var didResolveInitialLayout = false
 
+    private struct CachedSubTabRecord: Codable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let url: String
+        let style: String
+
+        init(_ section: HomeSection) {
+            self.id = section.id
+            self.title = section.title
+            self.subtitle = section.subtitle
+            self.url = section.url
+            self.style = section.style
+        }
+
+        var asHomeSection: HomeSection {
+            HomeSection(id: id, title: title, subtitle: subtitle, url: url, style: style)
+        }
+    }
+
     private static let subTabsDefaultsKey = "c001apk.pageSubTabsCache.v1"
 
     @MainActor
     private static var cachedSubTabsByLink: [String: [HomeSection]] = {
         guard let data = UserDefaults.standard.data(forKey: subTabsDefaultsKey),
-              let decoded = try? JSONDecoder().decode([String: [HomeSection]].self, from: data) else {
+              let decoded = try? JSONDecoder().decode([String: [CachedSubTabRecord]].self, from: data) else {
             return [:]
         }
-        return decoded
+        return decoded.mapValues { $0.map(\.asHomeSection) }
     }()
 
     @MainActor
@@ -3501,7 +3521,8 @@ public struct PageFeedView: View {
                 cachedSubTabsByLink.removeValue(forKey: k)
             }
         }
-        if let data = try? JSONEncoder().encode(cachedSubTabsByLink) {
+        let payload = cachedSubTabsByLink.mapValues { $0.map(CachedSubTabRecord.init) }
+        if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: subTabsDefaultsKey)
         }
     }
