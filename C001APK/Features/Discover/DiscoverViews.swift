@@ -288,13 +288,6 @@ public struct TopicDetailView: View {
                 }
             }
             .animation(.snappy(duration: 0.24), value: !currentSortOptions.isEmpty)
-            .sheet(isPresented: $showConfigCompareSheet) {
-                ProductCompareSheet(
-                    productTitle: title.isEmpty ? "版本配置对比" : title,
-                    variants: configVariants,
-                    preloadedSectionsByID: [:]
-                )
-            }
             .onChange(of: scrolledTabID) { _, newValue in
                 guard !pagerAligner.shouldIgnoreScrolledChange(newValue) else { return }
                 if let newValue, newValue != activeTabID {
@@ -3718,6 +3711,13 @@ public struct PageFeedView: View {
                 }
             }
             .animation(.snappy(duration: 0.24), value: !currentSortOptions.isEmpty)
+            .sheet(isPresented: $showConfigCompareSheet) {
+                ProductCompareSheet(
+                    productTitle: title.isEmpty ? "版本配置对比" : title,
+                    variants: configVariants,
+                    preloadedSectionsByID: [:]
+                )
+            }
             .onChange(of: scrolledTabID) { _, newValue in
                 guard !pagerAligner.shouldIgnoreScrolledChange(newValue) else { return }
                 if let newValue, newValue != selectedTabID {
@@ -3782,7 +3782,7 @@ public struct PageFeedView: View {
                     VStack(spacing: 0) {
                         Color.clear.frame(height: 10)
                         LazyVStack(spacing: 10) {
-                            ForEach(configVariants) { variant in
+                            ForEach(Array(configVariants.enumerated()), id: \.offset) { _, variant in
                                 Button {
                                     if configVariants.count >= 2 {
                                         showConfigCompareSheet = true
