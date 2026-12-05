@@ -369,30 +369,7 @@ public struct HomeView: View {
 
     @ViewBuilder
     private var homeAvatarMenuButton: some View {
-        Group {
-            if let active = appState.accounts.activeAccount {
-                let avatarURL = appState.currentUserProfile?.avatar ?? active.avatar
-                Button {
-                    appState.push(.user(
-                        uid: active.uid,
-                        initialUsername: appState.currentUserProfile?.username ?? active.displayName,
-                        initialAvatar: avatarURL,
-                        transitionID: nil
-                    ))
-                } label: {
-                    AvatarView(url: avatarURL, size: 28)
-                }
-                .accessibilityLabel("个人主页")
-            } else {
-                Button {
-                    appState.showLoginSheet = true
-                } label: {
-                    Image(systemName: "person.crop.circle")
-                }
-                .accessibilityLabel("登录")
-            }
-        }
-        .contextMenu {
+        Menu {
             Section("快捷功能") {
                 Button {
                     appState.push(.page(link: "/main/headline", title: "头条"))
@@ -488,7 +465,27 @@ public struct HomeView: View {
                     }
                 }
             }
+        } label: {
+            if let active = appState.accounts.activeAccount {
+                let avatarURL = appState.currentUserProfile?.avatar ?? active.avatar
+                AvatarView(url: avatarURL, size: 28)
+            } else {
+                Image(systemName: "person.crop.circle")
+            }
+        } primaryAction: {
+            if let active = appState.accounts.activeAccount {
+                let avatarURL = appState.currentUserProfile?.avatar ?? active.avatar
+                appState.push(.user(
+                    uid: active.uid,
+                    initialUsername: appState.currentUserProfile?.username ?? active.displayName,
+                    initialAvatar: avatarURL,
+                    transitionID: nil
+                ))
+            } else {
+                appState.showLoginSheet = true
+            }
         }
+        .accessibilityLabel(appState.accounts.isLoggedIn ? "个人主页" : "登录")
     }
 
     private static func circularMenuAvatar(_ image: UIImage) -> UIImage {
@@ -1059,44 +1056,41 @@ private struct HomeToolbarCategoryStrip: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 4) {
-                    HStack(spacing: 4) {
-                        ForEach(items) { item in
-                            let isSelected = (item == selection)
-                            Button {
-                                if isSelected {
-                                    onReselect(item)
-                                } else {
-                                    onSelect(item)
-                                }
-                            } label: {
-                                Text(item.title)
-                                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 5)
-                                    .background {
-                                        if isSelected {
-                                            Capsule()
-                                                .fill(Color.primary.opacity(0.08))
-                                                .matchedGeometryEffect(id: "home-toolbar-cat-pill", in: pillNamespace)
-                                        }
-                                    }
-                                    .contentShape(Capsule())
+                HStack(spacing: 2) {
+                    ForEach(items) { item in
+                        let isSelected = (item == selection)
+                        Button {
+                            if isSelected {
+                                onReselect(item)
+                            } else {
+                                onSelect(item)
                             }
-                            .buttonStyle(.plain)
-                            .id(item.id)
+                        } label: {
+                            Text(item.title)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .padding(.horizontal, 11)
+                                .frame(height: 28)
+                                .background {
+                                    if isSelected {
+                                        Capsule()
+                                            .fill(Color.primary.opacity(0.11))
+                                            .matchedGeometryEffect(id: "home-toolbar-cat-pill", in: pillNamespace)
+                                    }
+                                }
+                                .contentShape(Capsule())
                         }
+                        .buttonStyle(.plain)
+                        .id(item.id)
                     }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 3)
                 }
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .padding(.horizontal, 4)
             }
-            .scrollClipDisabled()
-            .frame(maxWidth: 260)
+            .frame(height: 36)
+            .clipShape(Capsule())
+            .glassEffect(.regular.interactive(), in: .capsule)
             .onAppear {
                 proxy.scrollTo(selection.id, anchor: .center)
             }
