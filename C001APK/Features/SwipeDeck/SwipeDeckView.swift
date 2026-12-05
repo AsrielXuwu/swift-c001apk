@@ -76,12 +76,17 @@ public struct SwipeDeckView: View {
                     let lowSlot = max(0, centerSlot - 2)
                     let highSlot = min(maxIdx, centerSlot + 2)
                     let visibleSlots = lowSlot <= highSlot ? Array(lowSlot...highSlot) : []
+                    let visibleItems: [(index: Int, card: SwipeFeedCard)] = visibleSlots.compactMap { idx in
+                        guard viewModel.cards.indices.contains(idx) else { return nil }
+                        return (idx, viewModel.cards[idx])
+                    }
                     let mediaHitZone = CGRect(x: 12, y: 10, width: max(120, cardWidth - 24), height: max(120, mediaHeight - 10))
                     let stride = max(210, cardWidth * 0.78)
 
                     ZStack {
-                        ForEach(visibleSlots, id: \.self) { index in
-                            let card = viewModel.cards[index]
+                        ForEach(visibleItems, id: \.card.id) { entry in
+                            let index = entry.index
+                            let card = entry.card
                             let isFront = !isHorizontalDragging && abs(CGFloat(index) - stagePhase) < 0.20
 
                             SwipeFeedCardItemView(
@@ -107,7 +112,6 @@ public struct SwipeDeckView: View {
                                     shareFileURL = url
                                 }
                             )
-                            .id(card.id)
                             .allowsHitTesting(abs(CGFloat(index) - stagePhase) < 0.25)
                             .modifier(SwipeCoverFlowMotionModifier(
                                 phase: stagePhase,

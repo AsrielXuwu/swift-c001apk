@@ -16,6 +16,7 @@ public struct HomeView: View {
     @State private var isHoldingTabInsetForReturn = false
     @State private var holdReleaseTask: Task<Void, Never>?
     @State private var avatarLongPressHapticTick = 0
+    @State private var menuAvatarsByUID: [String: UIImage] = [:]
 
     public init() {}
 
@@ -190,13 +191,18 @@ public struct HomeView: View {
                     fabState.syncForActivePage(pageID: pageID(for: activeDisplayTab))
                 }
             }
-            .onAppear {
-                let accountAvatars = appState.accounts.accounts.map(\.avatar).filter { !$0.isEmpty }
-                if !accountAvatars.isEmpty {
-                    Task(priority: .background) {
-                        await ImagePipeline.shared.preheat(urls: accountAvatars, maxPixelSize: 120)
+            .task(id: appState.accounts.accounts.map { "\($0.uid)|\($0.avatar)" }.joined(separator: ",")) {
+                for account in appState.accounts.accounts where !account.avatar.isEmpty {
+                    if let cached = ImagePipeline.cachedImageSync(urlString: account.avatar, maxPixelSize: 120)
+                        ?? ImagePipeline.cachedAnyImageSync(urlString: account.avatar) {
+                        menuAvatarsByUID[account.uid] = Self.circularMenuAvatar(cached.image)
+                    } else if let loaded = await ImagePipeline.shared.loadImage(urlString: account.avatar, maxPixelSize: 120) {
+                        guard !Task.isCancelled else { return }
+                        menuAvatarsByUID[account.uid] = Self.circularMenuAvatar(loaded.image)
                     }
                 }
+            }
+            .onAppear {
                 let target = resolvedInitialTab
                 if selectedDisplayTab != target {
                     selectedDisplayTab = target
@@ -455,7 +461,10 @@ public struct HomeView: View {
                             }
                         } label: {
                             HStack {
-                                if let cached = ImagePipeline.cachedImageSync(urlString: account.avatar, maxPixelSize: 120) {
+                                if let preRendered = menuAvatarsByUID[account.uid] {
+                                    Image(uiImage: preRendered)
+                                } else if let cached = ImagePipeline.cachedImageSync(urlString: account.avatar, maxPixelSize: 120)
+                                    ?? ImagePipeline.cachedAnyImageSync(urlString: account.avatar) {
                                     Image(uiImage: Self.circularMenuAvatar(cached.image))
                                 } else {
                                     Image(systemName: "person.crop.circle")
