@@ -15,6 +15,7 @@ public struct HomeView: View {
     @State private var lastRootBottomInset: CGFloat = 0
     @State private var isHoldingTabInsetForReturn = false
     @State private var holdReleaseTask: Task<Void, Never>?
+    @State private var avatarLongPressHapticTick = 0
 
     public init() {}
 
@@ -485,6 +486,12 @@ public struct HomeView: View {
                 appState.showLoginSheet = true
             }
         }
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.35).onEnded { _ in
+                avatarLongPressHapticTick &+= 1
+            }
+        )
+        .sensoryFeedback(.impact(weight: .medium), trigger: avatarLongPressHapticTick)
         .accessibilityLabel(appState.accounts.isLoggedIn ? "个人主页" : "登录")
     }
 
@@ -1071,8 +1078,8 @@ private struct HomeToolbarCategoryStrip: View {
                                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                                 .lineLimit(1)
                                 .fixedSize()
-                                .padding(.horizontal, 11)
-                                .frame(height: 28)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
                                 .background {
                                     if isSelected {
                                         Capsule()
@@ -1088,7 +1095,7 @@ private struct HomeToolbarCategoryStrip: View {
                 }
                 .padding(.horizontal, 4)
             }
-            .frame(height: 36)
+            .frame(height: 40)
             .clipShape(Capsule())
             .glassEffect(.regular.interactive(), in: .capsule)
             .onAppear {

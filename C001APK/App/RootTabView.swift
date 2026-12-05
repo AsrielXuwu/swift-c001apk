@@ -330,6 +330,7 @@ public struct AppRouteDestinationView: View {
         case let .web(url, transitionID):
             InAppWebView(url: url)
                 .c001NativeTopBar()
+                .modifier(TabBarHiddenRouteModifier())
                 .applyZoomTransition(sourceID: transitionID, in: zoomNamespace)
         }
     }
@@ -342,7 +343,7 @@ private struct TabBarHiddenRouteModifier: ViewModifier {
 
     private func routeRequiresHiddenTabBar(_ route: AppRoute?) -> Bool {
         switch route {
-        case .messages, .chat:
+        case .messages, .chat, .web:
             return true
         default:
             return false

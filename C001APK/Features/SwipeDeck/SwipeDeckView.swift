@@ -12,6 +12,8 @@ public struct SwipeDeckView: View {
     @State private var dragProgress: CGFloat = 0
     @State private var isHorizontalDragging = false
     @State private var canDragCardFromStart = false
+    @State private var isOverviewMode = false
+    @State private var overviewFeedbackTick = 0
     @State private var lastDragEndedAt: Date = .distantPast
     @State private var shareFileURL: URL?
 
@@ -70,7 +72,7 @@ public struct SwipeDeckView: View {
                             let card = viewModel.cards[index]
                             SwipeFeedCardItemView(
                                 card: card,
-                                isFrontCard: index == baseSlot,
+                                isFrontCard: (index == baseSlot) && !isHorizontalDragging && abs(dragProgress) < 0.03 && !isOverviewMode,
                                 cardWidth: cardWidth,
                                 cardHeight: cardHeight,
                                 mediaHeight: mediaHeight,
@@ -97,18 +99,36 @@ public struct SwipeDeckView: View {
                             ))
                         }
                         .frame(width: cardWidth, height: cardHeight)
+                        .scaleEffect(isOverviewMode ? 0.76 : 1.0)
                         .offset(y: -4)
                         .coordinateSpace(name: "SwipeCardStageSpace")
+                        .animation(.snappy(duration: 0.26), value: isOverviewMode)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
+                    .onLongPressGesture(minimumDuration: 0.36, maximumDistance: 24) {
+                        overviewFeedbackTick &+= 1
+                        withAnimation(.snappy(duration: 0.26)) {
+                            isOverviewMode.toggle()
+                        }
+                    }
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            if isOverviewMode {
+                                withAnimation(.snappy(duration: 0.24)) {
+                                    isOverviewMode = false
+                                }
+                            }
+                        }
+                    )
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 10, coordinateSpace: .named("SwipeCardStageSpace"))
                             .onChanged { value in
                                 guard !viewModel.cards.isEmpty else { return }
                                 if !isHorizontalDragging && !canDragCardFromStart {
                                     // Inside a multi-photo stacked image zone, let the inner PhotoStackCardView own horizontal swipes.
-                                    if let card = currentCard,
+                                    if !isOverviewMode,
+                                       let card = currentCard,
                                        card.feed.mediaItems.count > 1,
                                        mediaHitZone.contains(value.startLocation) {
                                         canDragCardFromStart = false
@@ -124,13 +144,15 @@ public struct SwipeDeckView: View {
 
                                 guard canDragCardFromStart else { return }
                                 let dx = value.translation.width
-                                let rawStep = -dx / max(220, cardWidth * 0.86)
+                                let strideDenom = isOverviewMode ? max(120, cardWidth * 0.42) : max(210, cardWidth * 0.78)
+                                let rawStep = -dx / strideDenom
+                                let maxDrag = isOverviewMode ? 4.0 : 1.15
                                 if deckPhase <= 0.01 && rawStep < 0 {
                                     dragProgress = max(-0.26, rawStep * 0.35)
                                 } else if Int(deckPhase.rounded()) >= viewModel.cards.count - 1 && rawStep > 0 {
                                     dragProgress = min(0.26, rawStep * 0.35)
                                 } else {
-                                    dragProgress = max(-1.15, min(1.15, rawStep))
+                                    dragProgress = max(-maxDrag, min(maxDrag, rawStep))
                                 }
                             }
                             .onEnded { value in
@@ -148,10 +170,16 @@ public struct SwipeDeckView: View {
                                 let predicted = value.predictedEndTranslation.width
                                 let base = Int(deckPhase.rounded())
                                 var targetIndex = base
-                                if dx < -48 || predicted < -110 {
-                                    targetIndex = min(viewModel.cards.count - 1, base + 1)
-                                } else if dx > 48 || predicted > 110 {
-                                    targetIndex = max(0, base - 1)
+                                if isOverviewMode {
+                                    let jump = Int(round(-predicted / max(130, cardWidth * 0.46)))
+                                    let effectiveJump = jump == 0 ? (dx < -32 ? 1 : (dx > 32 ? -1 : 0)) : jump
+                                    targetIndex = max(0, min(viewModel.cards.count - 1, base + effectiveJump))
+                                } else {
+                                    if dx < -48 || predicted < -110 {
+                                        targetIndex = min(viewModel.cards.count - 1, base + 1)
+                                    } else if dx > 48 || predicted > 110 {
+                                        targetIndex = max(0, base - 1)
+                                    }
                                 }
 
                                 let currentCombined = clampedPhase(maxIndex: max(0, viewModel.cards.count - 1))
@@ -165,6 +193,7 @@ public struct SwipeDeckView: View {
                                 Task { await viewModel.loadMoreIfNeeded(appState: appState) }
                             }
                     )
+                    .sensoryFeedback(.impact(weight: .medium), trigger: overviewFeedbackTick)
                 }
             }
         }
@@ -620,18 +649,20 @@ private struct SwipeCardOrbitalMotionModifier: ViewModifier, @MainActor Animatab
         let t = CGFloat(slot) - phase
         let absT = abs(t)
         let isFront = absT < 0.35
-        let stride = max(220, cardWidth * 0.86)
+        let stride = max(210, cardWidth * 0.78)
         let x = t * stride
         let y = absT * 6.0
         let scale = max(0.84, 1.0 - min(1.2, absT) * 0.14)
-        let blurRadius: CGFloat = absT > 0.04 ? min(4.5, absT * 4.5) : 0
-        let opacity = max(0.0, 1.0 - max(0.0, Double(absT) - 0.85) * 0.8)
+        let tiltDegrees = max(-36.0, min(36.0, Double(-t) * 26.0))
+        let opacity = max(0.0, 1.0 - max(0.0, Double(absT) - 0.85) * 0.82)
         let zIndex = 100.0 - Double(absT) * 20.0
+        let shadowOpacity = isFront ? 0.14 : max(0.03, 0.09 - Double(absT) * 0.04)
 
         content
             .scaleEffect(scale)
+            .rotation3DEffect(.degrees(tiltDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
             .offset(x: x, y: y)
-            .blur(radius: blurRadius)
+            .shadow(color: .black.opacity(shadowOpacity), radius: isFront ? 14 : 8, x: 0, y: 6)
             .opacity(opacity)
             .zIndex(zIndex)
             .allowsHitTesting(isFront)

@@ -1,11 +1,15 @@
 import CoolapkKit
 import SwiftUI
+#if canImport(Translation)
+import Translation
+#endif
 import UIKit
 @preconcurrency import WebKit
 
 public struct InAppWebView: View {
     public let url: URL
     @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
 
     @State private var currentURL: URL
     @State private var pageTitle: String
@@ -13,25 +17,33 @@ public struct InAppWebView: View {
     @State private var estimatedProgress: Double = 0
     @State private var canGoBack = false
     @State private var canGoForward = false
+    @State private var hasOnlySecureContent = false
     @State private var autoThemeColorEnabled = true
     @State private var useDesktopMode = false
+    @State private var darkWebMode = false
     @State private var pageZoomScale: CGFloat = 1.0
     @State private var sampledNavColor: Color?
     @State private var sampledNavIsDark: Bool?
     @State private var commandToken = 0
     @State private var pendingCommand: WebCommand?
+    @State private var showSecurityAlert = false
+    @State private var showTranslationSheet = false
+    @State private var translationSourceText = ""
 
     fileprivate enum WebCommand {
         case goBack
         case goForward
         case reload
         case stop
+        case findInPage
+        case extractTextForTranslation
     }
 
     public init(url: URL) {
         self.url = url
         self._currentURL = State(initialValue: url)
         self._pageTitle = State(initialValue: url.host ?? "网页")
+        self._hasOnlySecureContent = State(initialValue: url.scheme?.lowercased() == "https")
     }
 
     public var body: some View {
@@ -40,6 +52,7 @@ public struct InAppWebView: View {
                 initialURL: url,
                 userAgent: appState.settings.protocolParameters.userAgent,
                 useDesktopMode: useDesktopMode,
+                darkWebMode: darkWebMode,
                 pageZoomScale: pageZoomScale,
                 autoThemeColorEnabled: autoThemeColorEnabled,
                 commandToken: commandToken,
@@ -55,11 +68,21 @@ public struct InAppWebView: View {
                     estimatedProgress = state.estimatedProgress
                     canGoBack = state.canGoBack
                     canGoForward = state.canGoForward
+                    hasOnlySecureContent = state.hasOnlySecureContent
                 },
                 onThemeColorSampled: { color, isDark in
                     withAnimation(.easeInOut(duration: 0.22)) {
                         sampledNavColor = color
                         sampledNavIsDark = isDark
+                    }
+                },
+                onExtractedTranslationText: { text in
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        appState.showToast("当前页面暂无可翻译文本")
+                    } else {
+                        translationSourceText = String(trimmed.prefix(4000))
+                        showTranslationSheet = true
                     }
                 }
             )
@@ -73,6 +96,7 @@ public struct InAppWebView: View {
         }
         .navigationTitle(pageTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
         .toolbarBackground(
             autoThemeColorEnabled ? (sampledNavColor ?? Color(.systemBackground)) : Color(.systemBackground),
             for: .navigationBar
@@ -86,39 +110,58 @@ public struct InAppWebView: View {
             for: .navigationBar
         )
         .toolbar {
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .accessibilityLabel("关闭")
+
+                if canGoBack {
+                    Button {
+                        send(.goBack)
+                    } label: {
+                        Image(systemName: "chevron.backward")
+                    }
+                    .accessibilityLabel("后退")
+                }
+
+                if canGoForward {
+                    Button {
+                        send(.goForward)
+                    } label: {
+                        Image(systemName: "chevron.forward")
+                    }
+                    .accessibilityLabel("前进")
+                }
+            }
+
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Section {
                         Button {
-                            send(.goBack)
+                            send(.findInPage)
                         } label: {
-                            Label("后退", systemImage: "chevron.backward")
+                            Label("在页面中查找", systemImage: "magnifyingglass")
                         }
-                        .disabled(!canGoBack)
 
+                        #if canImport(Translation)
                         Button {
-                            send(.goForward)
+                            send(.extractTextForTranslation)
                         } label: {
-                            Label("前进", systemImage: "chevron.forward")
+                            Label("翻译网页", systemImage: "translate")
                         }
-                        .disabled(!canGoForward)
+                        #endif
 
                         Button {
                             send(isLoading ? .stop : .reload)
                         } label: {
-                            Label(isLoading ? "停止加载" : "刷新网页", systemImage: isLoading ? "xmark" : "arrow.clockwise")
+                            Label(isLoading ? "停止加载" : "重新加载", systemImage: isLoading ? "xmark" : "arrow.clockwise")
                         }
                     }
 
-                    Section("网页设置") {
-                        Toggle(isOn: $autoThemeColorEnabled) {
-                            Label("顶栏自动取色", systemImage: "paintpalette")
-                        }
-
-                        Toggle(isOn: $useDesktopMode) {
-                            Label("请求桌面版网站", systemImage: "desktopcomputer")
-                        }
-
+                    Section("页面显示与网站设置") {
                         Menu {
                             ForEach([0.85, 1.0, 1.15, 1.3], id: \.self) { scale in
                                 Button {
@@ -134,6 +177,29 @@ public struct InAppWebView: View {
                             }
                         } label: {
                             Label("页面缩放 (\(Int(round(pageZoomScale * 100)))%)", systemImage: "textformat.size")
+                        }
+
+                        Toggle(isOn: $darkWebMode) {
+                            Label("深色网页模式", systemImage: "moon.stars")
+                        }
+
+                        Toggle(isOn: $useDesktopMode) {
+                            Label("请求桌面版网站", systemImage: "desktopcomputer")
+                        }
+
+                        Toggle(isOn: $autoThemeColorEnabled) {
+                            Label("顶栏自动取色", systemImage: "paintpalette")
+                        }
+                    }
+
+                    Section {
+                        Button {
+                            showSecurityAlert = true
+                        } label: {
+                            Label(
+                                hasOnlySecureContent ? "连接安全性：安全 (HTTPS)" : "连接安全性：非加密连接",
+                                systemImage: hasOnlySecureContent ? "lock.shield" : "exclamationmark.shield"
+                            )
                         }
                     }
 
@@ -156,11 +222,26 @@ public struct InAppWebView: View {
                         }
                     }
                 } label: {
-                    Label("网页设置", systemImage: "gearshape")
+                    Label("页面设置", systemImage: "ellipsis.circle")
                 }
-                .accessibilityLabel("网页设置")
+                .accessibilityLabel("页面设置")
             }
         }
+        .animation(.snappy(duration: 0.2), value: canGoBack)
+        .animation(.snappy(duration: 0.2), value: canGoForward)
+        .alert("连接安全性", isPresented: $showSecurityAlert) {
+            Button("好", role: .cancel) {}
+        } message: {
+            let host = currentURL.host ?? currentURL.absoluteString
+            if hasOnlySecureContent {
+                Text("与「\(host)」的连接已通过 HTTPS 加密，所有资源均通过安全通道传输。")
+            } else {
+                Text("当前页面「\(host)」未使用完整 HTTPS 加密，请勿在不信任的网络中输入敏感信息。")
+            }
+        }
+        #if canImport(Translation)
+        .translationPresentation(isPresented: $showTranslationSheet, text: translationSourceText)
+        #endif
         .onChange(of: autoThemeColorEnabled) { _, enabled in
             if !enabled {
                 withAnimation(.easeInOut(duration: 0.18)) {
@@ -186,21 +267,28 @@ private struct WebViewStateSnapshot {
     let estimatedProgress: Double
     let canGoBack: Bool
     let canGoForward: Bool
+    let hasOnlySecureContent: Bool
 }
 
 private struct WebViewRepresentable: UIViewRepresentable {
     let initialURL: URL
     let userAgent: String
     let useDesktopMode: Bool
+    let darkWebMode: Bool
     let pageZoomScale: CGFloat
     let autoThemeColorEnabled: Bool
     let commandToken: Int
     let pendingCommand: InAppWebView.WebCommand?
     let onStateChange: @MainActor (WebViewStateSnapshot) -> Void
     let onThemeColorSampled: @MainActor (Color?, Bool?) -> Void
+    let onExtractedTranslationText: @MainActor (String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onStateChange: onStateChange, onThemeColorSampled: onThemeColorSampled)
+        Coordinator(
+            onStateChange: onStateChange,
+            onThemeColorSampled: onThemeColorSampled,
+            onExtractedTranslationText: onExtractedTranslationText
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -212,6 +300,7 @@ private struct WebViewRepresentable: UIViewRepresentable {
         web.scrollView.backgroundColor = .clear
         web.scrollView.contentInsetAdjustmentBehavior = .automatic
         web.allowsBackForwardNavigationGestures = true
+        web.isFindInteractionEnabled = true
         if !userAgent.isEmpty && !useDesktopMode {
             web.customUserAgent = userAgent
         }
@@ -220,6 +309,7 @@ private struct WebViewRepresentable: UIViewRepresentable {
         context.coordinator.attachObservers(to: web)
         context.coordinator.autoThemeColorEnabled = autoThemeColorEnabled
         context.coordinator.lastDesktopMode = useDesktopMode
+        context.coordinator.lastDarkWebMode = darkWebMode
         web.load(URLRequest(url: initialURL))
         return web
     }
@@ -228,10 +318,16 @@ private struct WebViewRepresentable: UIViewRepresentable {
         let coord = context.coordinator
         coord.onStateChange = onStateChange
         coord.onThemeColorSampled = onThemeColorSampled
+        coord.onExtractedTranslationText = onExtractedTranslationText
         coord.autoThemeColorEnabled = autoThemeColorEnabled
 
         if abs(uiView.pageZoom - pageZoomScale) > 0.005 {
             uiView.pageZoom = pageZoomScale
+        }
+
+        if coord.lastDarkWebMode != darkWebMode {
+            coord.lastDarkWebMode = darkWebMode
+            coord.applyDarkWebMode(darkWebMode, to: uiView)
         }
 
         if coord.lastDesktopMode != useDesktopMode {
@@ -257,27 +353,34 @@ private struct WebViewRepresentable: UIViewRepresentable {
                 uiView.reload()
             case .stop:
                 uiView.stopLoading()
+            case .findInPage:
+                uiView.isFindInteractionEnabled = true
+                uiView.findInteraction?.presentFindNavigator(showingReplace: false)
+            case .extractTextForTranslation:
+                coord.extractPageText(from: uiView)
             }
         }
-
-        coord.bindContentScrollViewIfNeeded(on: uiView)
     }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         var onStateChange: @MainActor (WebViewStateSnapshot) -> Void
         var onThemeColorSampled: @MainActor (Color?, Bool?) -> Void
+        var onExtractedTranslationText: @MainActor (String) -> Void
         var autoThemeColorEnabled = true
         var lastDesktopMode = false
+        var lastDarkWebMode = false
         var lastCommandToken = 0
         private var observations: [NSKeyValueObservation] = []
 
         init(
             onStateChange: @escaping @MainActor (WebViewStateSnapshot) -> Void,
-            onThemeColorSampled: @escaping @MainActor (Color?, Bool?) -> Void
+            onThemeColorSampled: @escaping @MainActor (Color?, Bool?) -> Void,
+            onExtractedTranslationText: @escaping @MainActor (String) -> Void
         ) {
             self.onStateChange = onStateChange
             self.onThemeColorSampled = onThemeColorSampled
+            self.onExtractedTranslationText = onExtractedTranslationText
         }
 
         private func emitState(from wv: WKWebView) {
@@ -287,12 +390,17 @@ private struct WebViewRepresentable: UIViewRepresentable {
                 isLoading: wv.isLoading,
                 estimatedProgress: wv.estimatedProgress,
                 canGoBack: wv.canGoBack,
-                canGoForward: wv.canGoForward
+                canGoForward: wv.canGoForward,
+                hasOnlySecureContent: wv.hasOnlySecureContent
             ))
         }
 
         func attachObservers(to webView: WKWebView) {
             observations.removeAll()
+            let keyPaths: [PartialKeyPath<WKWebView>] = [
+                \.url, \.title, \.isLoading, \.estimatedProgress, \.canGoBack, \.canGoForward, \.hasOnlySecureContent
+            ]
+            _ = keyPaths
             observations.append(webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
                 Task { @MainActor [weak self, weak wv] in
                     guard let self, let wv else { return }
@@ -329,36 +437,54 @@ private struct WebViewRepresentable: UIViewRepresentable {
                     self.emitState(from: wv)
                 }
             })
-        }
-
-        func bindContentScrollViewIfNeeded(on webView: WKWebView) {
-            DispatchQueue.main.async { [weak webView] in
-                guard let webView else { return }
-                var responder: UIResponder? = webView
-                while let next = responder?.next {
-                    if let vc = next as? UIViewController, vc.parent is UINavigationController {
-                        if vc.contentScrollView(for: .bottom) !== webView.scrollView {
-                            vc.setContentScrollView(webView.scrollView, for: .bottom)
-                        }
-                        break
-                    }
-                    responder = next
+            observations.append(webView.observe(\.hasOnlySecureContent, options: [.new]) { [weak self] wv, _ in
+                Task { @MainActor [weak self, weak wv] in
+                    guard let self, let wv else { return }
+                    self.emitState(from: wv)
                 }
-            }
+            })
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            onStateChange(WebViewStateSnapshot(
-                url: webView.url,
-                title: webView.title,
-                isLoading: webView.isLoading,
-                estimatedProgress: webView.estimatedProgress,
-                canGoBack: webView.canGoBack,
-                canGoForward: webView.canGoForward
-            ))
-            bindContentScrollViewIfNeeded(on: webView)
+            emitState(from: webView)
+            if lastDarkWebMode {
+                applyDarkWebMode(true, to: webView)
+            }
             if autoThemeColorEnabled {
                 sampleThemeColor(from: webView)
+            }
+        }
+
+        func applyDarkWebMode(_ enabled: Bool, to webView: WKWebView) {
+            let js: String
+            if enabled {
+                js = """
+                (function() {
+                    var id = 'c001-dark-web-style';
+                    if (document.getElementById(id)) return;
+                    var s = document.createElement('style');
+                    s.id = id;
+                    s.textContent = ':root { color-scheme: dark !important; } html { filter: invert(0.92) hue-rotate(180deg) !important; background: #111 !important; } img, video, picture, canvas, svg { filter: invert(1) hue-rotate(180deg) !important; }';
+                    (document.head || document.documentElement).appendChild(s);
+                })();
+                """
+            } else {
+                js = """
+                (function() {
+                    var s = document.getElementById('c001-dark-web-style');
+                    if (s) s.remove();
+                })();
+                """
+            }
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
+        func extractPageText(from webView: WKWebView) {
+            let js = "document.body ? (document.body.innerText || '') : ''"
+            webView.evaluateJavaScript(js) { [weak self] result, _ in
+                Task { @MainActor [weak self] in
+                    self?.onExtractedTranslationText((result as? String) ?? "")
+                }
             }
         }
 

@@ -82,9 +82,11 @@ public struct PartitionHubView: View {
     @State private var isEditing = false
     @State private var showAddWidgetSheet = false
     @State private var draggingWidgetID: String?
+    @State private var dragOriginFrame: CGRect?
     @State private var dragTranslation: CGSize = .zero
     @State private var resizingWidgetID: String?
-    @State private var resizeStartSize: PartitionWidgetSize?
+    @State private var resizeOriginSize: CGSize?
+    @State private var liveResizeSize: CGSize?
     @State private var gridWidth: CGFloat = 0
 
     private static let storageKey = "c001apk.partitionWidgets.v2"
@@ -231,9 +233,11 @@ public struct PartitionHubView: View {
                         isEditing.toggle()
                         if !isEditing {
                             draggingWidgetID = nil
+                            dragOriginFrame = nil
                             dragTranslation = .zero
                             resizingWidgetID = nil
-                            resizeStartSize = nil
+                            resizeOriginSize = nil
+                            liveResizeSize = nil
                         }
                     }
                 } label: {
@@ -280,9 +284,10 @@ public struct PartitionHubView: View {
         catalogByID: [String: PartitionWidgetDefinition]
     ) -> some View {
         let spacing: CGFloat = 14
+        let effectiveWidth = max(280, gridWidth)
         let layout = Self.computeGridLayout(
             items: placed,
-            totalWidth: max(280, gridWidth),
+            totalWidth: effectiveWidth,
             spacing: spacing
         )
 
@@ -291,49 +296,63 @@ public struct PartitionHubView: View {
                 ForEach(placed) { item in
                     if let def = catalogByID[item.id], let frame = layout.frames[item.id] {
                         let isDragging = (draggingWidgetID == item.id)
+                        let isResizing = (resizingWidgetID == item.id)
+                        let activeOrigin = isDragging ? (dragOriginFrame ?? frame) : frame
+                        let activeSize = (isResizing ? liveResizeSize : nil) ?? frame.size
+                        let visualSize = isResizing ? Self.visualMode(for: activeSize, unitSize: layout.unitSize) : item.size
+                        let posX = activeOrigin.minX + (isDragging ? dragTranslation.width : 0)
+                        let posY = activeOrigin.minY + (isDragging ? dragTranslation.height : 0)
 
-                        widgetCard(item: item, definition: def, unitSize: layout.unitSize)
-                            .frame(width: frame.width, height: frame.height)
-                            .offset(
-                                x: frame.minX + (isDragging ? dragTranslation.width : 0),
-                                y: frame.minY + (isDragging ? dragTranslation.height : 0)
-                            )
-                            .scaleEffect(isDragging ? 1.04 : 1.0)
-                            .zIndex(isDragging ? 100 : 1)
-                            .gesture(
-                                isEditing ? DragGesture(minimumDistance: 6)
-                                    .onChanged { value in
-                                        if draggingWidgetID == nil {
-                                            draggingWidgetID = item.id
-                                        }
-                                        guard draggingWidgetID == item.id else { return }
-                                        dragTranslation = value.translation
-                                        let draggedCenter = CGPoint(
-                                            x: frame.midX + value.translation.width,
-                                            y: frame.midY + value.translation.height
-                                        )
-                                        if let targetID = Self.hitTestSwapTarget(
-                                            draggedID: item.id,
-                                            draggedCenter: draggedCenter,
-                                            frames: layout.frames
-                                        ),
-                                           let fromIdx = placedWidgets.firstIndex(where: { $0.id == item.id }),
-                                           let toIdx = placedWidgets.firstIndex(where: { $0.id == targetID }),
-                                           fromIdx != toIdx {
-                                            withAnimation(.snappy(duration: 0.24)) {
-                                                let moved = placedWidgets.remove(at: fromIdx)
-                                                placedWidgets.insert(moved, at: toIdx)
-                                            }
+                        widgetCard(
+                            item: item,
+                            visualSize: visualSize,
+                            definition: def,
+                            frameSize: activeSize,
+                            totalWidth: effectiveWidth,
+                            unitSize: layout.unitSize,
+                            spacing: spacing
+                        )
+                        .frame(width: activeSize.width, height: activeSize.height)
+                        .offset(x: posX, y: posY)
+                        .scaleEffect(isDragging ? 1.04 : 1.0)
+                        .zIndex(isDragging ? 100 : (isResizing ? 90 : 1))
+                        .gesture(
+                            isEditing ? DragGesture(minimumDistance: 6)
+                                .onChanged { value in
+                                    guard resizingWidgetID == nil else { return }
+                                    if draggingWidgetID != item.id {
+                                        draggingWidgetID = item.id
+                                        dragOriginFrame = frame
+                                    }
+                                    dragTranslation = value.translation
+                                    let origin = dragOriginFrame ?? frame
+                                    let draggedCenter = CGPoint(
+                                        x: origin.midX + value.translation.width,
+                                        y: origin.midY + value.translation.height
+                                    )
+                                    if let targetID = Self.hitTestSwapTarget(
+                                        draggedID: item.id,
+                                        draggedCenter: draggedCenter,
+                                        frames: layout.frames
+                                    ),
+                                       let fromIdx = placedWidgets.firstIndex(where: { $0.id == item.id }),
+                                       let toIdx = placedWidgets.firstIndex(where: { $0.id == targetID }),
+                                       fromIdx != toIdx {
+                                        withAnimation(.snappy(duration: 0.24)) {
+                                            let moved = placedWidgets.remove(at: fromIdx)
+                                            placedWidgets.insert(moved, at: toIdx)
                                         }
                                     }
-                                    .onEnded { _ in
-                                        withAnimation(.snappy(duration: 0.24)) {
-                                            draggingWidgetID = nil
-                                            dragTranslation = .zero
-                                        }
-                                        persistWidgets(placedWidgets)
-                                    } : nil
-                            )
+                                }
+                                .onEnded { _ in
+                                    withAnimation(.snappy(duration: 0.24)) {
+                                        draggingWidgetID = nil
+                                        dragOriginFrame = nil
+                                        dragTranslation = .zero
+                                    }
+                                    persistWidgets(placedWidgets)
+                                } : nil
+                        )
                     }
                 }
             }
@@ -351,105 +370,130 @@ public struct PartitionHubView: View {
     @ViewBuilder
     private func widgetCard(
         item: PlacedPartitionWidget,
+        visualSize: PartitionWidgetSize,
         definition: PartitionWidgetDefinition,
-        unitSize: CGFloat
+        frameSize: CGSize,
+        totalWidth: CGFloat,
+        unitSize: CGFloat,
+        spacing: CGFloat
     ) -> some View {
-        let shape = widgetShape(for: item.size)
+        let shape = widgetShape(for: visualSize)
 
-        // Keep ONE stable view tree across normal & edit mode so toggling `isEditing`
-        // never recreates subviews or causes text/icon scale jitter.
-        Button {
-            guard !isEditing else { return }
-            trigger(definition)
-        } label: {
-            widgetCardInterior(item: item, definition: definition)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: item.size == .s1x1 ? .center : .topLeading)
-                .padding(item.size == .s1x1 ? 8 : (item.size == .s2x1 ? 14 : 16))
-                .contentShape(shape)
-                .glassEffect(.regular.interactive(), in: shape)
-        }
-        .buttonStyle(.plain)
-        .contentShape(.contextMenuPreview, shape)
-        .overlay(alignment: .topLeading) {
+        ZStack {
+            // Base glass button (single stable view tree across normal & edit mode)
             Button {
-                withAnimation(.snappy(duration: 0.24)) {
-                    placedWidgets.removeAll { $0.id == item.id }
-                    persistWidgets(placedWidgets)
-                }
+                guard !isEditing else { return }
+                trigger(definition)
             } label: {
-                Image(systemName: "minus.circle.fill")
-                    .font(.title3)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.primary)
-                    .padding(item.size == .s1x1 ? 2 : 6)
+                widgetCardInterior(size: visualSize, definition: definition)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: visualSize == .s1x1 ? .center : .topLeading)
+                    .padding(visualSize == .s1x1 ? 8 : 16)
+                    .contentShape(shape)
+                    .glassEffect(.regular.interactive(), in: shape)
             }
             .buttonStyle(.plain)
-            .opacity(isEditing ? 1 : 0)
-            .allowsHitTesting(isEditing)
-            .accessibilityLabel("移除\(definition.title)")
-        }
-        .overlay(alignment: .bottomTrailing) {
-            ControlCenterResizeGrip(isCircular: item.size == .s1x1 || item.size == .s2x1)
-                .padding(item.size == .s1x1 ? 4 : 8)
-                .contentShape(Rectangle())
-                .gesture(
-                    isEditing ? DragGesture(minimumDistance: 4)
-                        .onChanged { value in
-                            if resizingWidgetID != item.id {
-                                resizingWidgetID = item.id
-                                resizeStartSize = item.size
-                            }
-                            guard let base = resizeStartSize else { return }
-                            let nextSize = Self.resolvedDraggedSize(
-                                base: base,
-                                translation: value.translation,
-                                unitSize: unitSize
-                            )
-                            if nextSize != item.size {
-                                resizeWidget(id: item.id, to: nextSize)
-                            }
-                        }
-                        .onEnded { _ in
-                            resizingWidgetID = nil
-                            resizeStartSize = nil
-                            persistWidgets(placedWidgets)
-                        } : nil
-                )
-                .opacity(isEditing ? 1 : 0)
-                .allowsHitTesting(isEditing)
-        }
-        .contextMenu {
-            Menu("调整尺寸", systemImage: "arrow.up.left.and.arrow.down.right") {
-                ForEach(PartitionWidgetSize.allCases) { sz in
-                    Button {
-                        resizeWidget(id: item.id, to: sz)
-                    } label: {
-                        HStack {
-                            Text(sz.displayName)
-                            if item.size == sz {
-                                Image(systemName: "checkmark")
+            .contextMenu {
+                Menu("调整尺寸", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    ForEach(PartitionWidgetSize.allCases) { sz in
+                        Button {
+                            resizeWidget(id: item.id, to: sz)
+                        } label: {
+                            HStack {
+                                Text(sz.displayName)
+                                if item.size == sz {
+                                    Image(systemName: "checkmark")
+                                }
                             }
                         }
                     }
                 }
+
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        isEditing = true
+                    }
+                } label: {
+                    Label("编辑布局与拖动位置", systemImage: "slider.horizontal.3")
+                }
+
+                Button(role: .destructive) {
+                    withAnimation(.snappy(duration: 0.24)) {
+                        placedWidgets.removeAll { $0.id == item.id }
+                        persistWidgets(placedWidgets)
+                    }
+                } label: {
+                    Label("移除小组件", systemImage: "trash")
+                }
+            } preview: {
+                widgetCardInterior(size: visualSize, definition: definition)
+                    .frame(width: frameSize.width, height: frameSize.height, alignment: visualSize == .s1x1 ? .center : .topLeading)
+                    .padding(visualSize == .s1x1 ? 8 : 16)
+                    .background(.regularMaterial, in: shape)
+                    .clipShape(shape)
             }
 
-            Button {
-                withAnimation(.snappy(duration: 0.25)) {
-                    isEditing = true
+            // Edit-mode top-leading remove badge (explicitly above card glass layer)
+            VStack {
+                HStack {
+                    Button {
+                        withAnimation(.snappy(duration: 0.24)) {
+                            placedWidgets.removeAll { $0.id == item.id }
+                            persistWidgets(placedWidgets)
+                        }
+                    } label: {
+                        Image(systemName: "minus.circle.fill")
+                            .font(.title3)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.secondary)
+                            .padding(4)
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: visualSize == .s1x1 ? -4 : -6, y: visualSize == .s1x1 ? -4 : -6)
+                    .accessibilityLabel("移除\(definition.title)")
+                    Spacer()
                 }
-            } label: {
-                Label("编辑布局与拖动位置", systemImage: "slider.horizontal.3")
+                Spacer()
             }
+            .zIndex(10)
+            .opacity(isEditing ? 1 : 0)
+            .allowsHitTesting(isEditing)
 
-            Button(role: .destructive) {
-                withAnimation(.snappy(duration: 0.24)) {
-                    placedWidgets.removeAll { $0.id == item.id }
-                    persistWidgets(placedWidgets)
+            // Edit-mode bottom-trailing continuous resize grip
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    ControlCenterResizeGrip(isCircular: visualSize == .s1x1 || visualSize == .s2x1)
+                        .padding(visualSize == .s1x1 ? 4 : 8)
+                        .contentShape(Rectangle().inset(by: -8))
+                        .gesture(
+                            isEditing ? DragGesture(minimumDistance: 2)
+                                .onChanged { value in
+                                    if resizingWidgetID != item.id {
+                                        resizingWidgetID = item.id
+                                        resizeOriginSize = frameSize
+                                    }
+                                    guard let baseSize = resizeOriginSize else { return }
+                                    let maxW = totalWidth
+                                    let maxH = unitSize * 2.0 + spacing
+                                    let w = max(unitSize, min(maxW, baseSize.width + value.translation.width))
+                                    let h = max(unitSize, min(maxH, baseSize.height + value.translation.height))
+                                    liveResizeSize = CGSize(width: w, height: h)
+                                }
+                                .onEnded { _ in
+                                    let finalSize = liveResizeSize ?? frameSize
+                                    let snapped = Self.snappedSize(for: finalSize, unitSize: unitSize, spacing: spacing)
+                                    resizingWidgetID = nil
+                                    resizeOriginSize = nil
+                                    liveResizeSize = nil
+                                    resizeWidget(id: item.id, to: snapped)
+                                } : nil
+                        )
                 }
-            } label: {
-                Label("移除小组件", systemImage: "trash")
             }
+            .zIndex(10)
+            .opacity(isEditing ? 1 : 0)
+            .allowsHitTesting(isEditing)
         }
     }
 
@@ -466,21 +510,23 @@ public struct PartitionHubView: View {
 
     @ViewBuilder
     private func widgetCardInterior(
-        item: PlacedPartitionWidget,
+        size: PartitionWidgetSize,
         definition: PartitionWidgetDefinition
     ) -> some View {
-        switch item.size {
+        switch size {
         case .s1x1:
             Image(systemName: definition.systemImage)
-                .font(.title2.weight(.medium))
-                .foregroundStyle(.primary)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28, height: 28)
                 .accessibilityLabel(definition.title)
+
         case .s2x1:
             HStack(spacing: 10) {
                 Image(systemName: definition.systemImage)
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: 24)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 28, height: 28)
                 Text(definition.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
@@ -488,16 +534,18 @@ public struct PartitionHubView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxHeight: .infinity, alignment: .center)
+
         case .s2x2:
             VStack(alignment: .leading, spacing: 6) {
                 Image(systemName: definition.systemImage)
-                    .font(.title.weight(.medium))
-                    .foregroundStyle(.primary)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 28, height: 28)
                 Spacer(minLength: 0)
                 Text(definition.title)
-                    .font(.headline.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .lineLimit(1)
                 if !definition.subtitle.isEmpty {
                     Text(definition.subtitle)
                         .font(.caption)
@@ -505,25 +553,27 @@ public struct PartitionHubView: View {
                         .lineLimit(2)
                 }
             }
+
         case .s4x2:
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Image(systemName: definition.systemImage)
-                        .font(.largeTitle.weight(.medium))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 28, height: 28)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
                 Spacer(minLength: 0)
                 Text(definition.title)
-                    .font(.title3.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if !definition.subtitle.isEmpty {
                     Text(definition.subtitle)
-                        .font(.subheadline)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
@@ -531,20 +581,27 @@ public struct PartitionHubView: View {
         }
     }
 
-    private static func resolvedDraggedSize(
-        base: PartitionWidgetSize,
-        translation: CGSize,
-        unitSize: CGFloat
-    ) -> PartitionWidgetSize {
-        let stepX = max(44, unitSize * 0.55)
-        let stepY = max(44, unitSize * 0.55)
-        let cols = max(1, min(4, base.columnSpan + Int(round(translation.width / stepX))))
-        let rows = max(1, min(2, base.rowSpan + Int(round(translation.height / stepY))))
-
-        if rows >= 2 {
-            return cols >= 3 ? .s4x2 : .s2x2
+    private static func visualMode(for size: CGSize, unitSize: CGFloat) -> PartitionWidgetSize {
+        let isTall = size.height > unitSize * 1.45
+        let isWide = size.width > unitSize * 1.45
+        let isFull = size.width > unitSize * 2.8
+        if isTall {
+            return isFull ? .s4x2 : .s2x2
         } else {
-            return cols >= 2 ? .s2x1 : .s1x1
+            return isWide ? .s2x1 : .s1x1
+        }
+    }
+
+    private static func snappedSize(for size: CGSize, unitSize: CGFloat, spacing: CGFloat) -> PartitionWidgetSize {
+        let twoColW = unitSize * 2.0 + spacing
+        let fourColW = unitSize * 4.0 + spacing * 3.0
+        let twoRowH = unitSize * 2.0 + spacing
+
+        let isTall = size.height >= (unitSize + twoRowH) * 0.5
+        if isTall {
+            return size.width >= (twoColW + fourColW) * 0.5 ? .s4x2 : .s2x2
+        } else {
+            return size.width >= (unitSize + twoColW) * 0.5 ? .s2x1 : .s1x1
         }
     }
 
@@ -718,9 +775,9 @@ private struct ControlCenterResizeGrip: View {
                 )
             }
         }
-        .stroke(style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
-        .foregroundStyle(.secondary)
-        .frame(width: 18, height: 18)
+        .stroke(style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+        .foregroundStyle(.primary.opacity(0.65))
+        .frame(width: 20, height: 20)
     }
 }
 
@@ -744,7 +801,7 @@ private struct PartitionWidgetPickerSheet: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: def.systemImage)
                                         .font(.title3)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color.accentColor)
                                         .frame(width: 28)
 
                                     VStack(alignment: .leading, spacing: 2) {
