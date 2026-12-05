@@ -518,7 +518,7 @@ public struct TopicDetailView: View {
                     .allowsHitTesting(false)
             }
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             geo.contentOffset.y + geo.contentInsets.top
         } action: { _, newOffset in
@@ -1147,7 +1147,7 @@ public struct ProductDetailView: View {
                     .allowsHitTesting(false)
             }
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             geo.contentOffset.y + geo.contentInsets.top
         } action: { _, newOffset in
@@ -2621,7 +2621,7 @@ public struct CollectionDetailView: View {
                                         .allowsHitTesting(false)
                                 }
                             }
-                            .scrollEdgeEffectStyle(.soft, for: .top)
+                            .scrollEdgeEffectStyle(.automatic, for: .top)
                             .onScrollGeometryChange(for: CGFloat.self) { geo in
                                 geo.contentOffset.y + geo.contentInsets.top
                             } action: { _, newOffset in
@@ -3478,8 +3478,33 @@ public struct PageFeedView: View {
     @State private var hasInitialized = false
     @State private var didResolveInitialLayout = false
 
+    private static let subTabsDefaultsKey = "c001apk.pageSubTabsCache.v1"
+
     @MainActor
-    private static var cachedSubTabsByLink: [String: [HomeSection]] = [:]
+    private static var cachedSubTabsByLink: [String: [HomeSection]] = {
+        guard let data = UserDefaults.standard.data(forKey: subTabsDefaultsKey),
+              let decoded = try? JSONDecoder().decode([String: [HomeSection]].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }()
+
+    @MainActor
+    private static func saveCachedSubTabs(_ tabs: [HomeSection], for link: String) {
+        let key = normalizedComparisonKey(link)
+        guard !key.isEmpty, !tabs.isEmpty else { return }
+        if cachedSubTabsByLink[key] == tabs { return }
+        cachedSubTabsByLink[key] = tabs
+        if cachedSubTabsByLink.count > 64 {
+            let overflow = cachedSubTabsByLink.count - 64
+            for k in cachedSubTabsByLink.keys.prefix(overflow) {
+                cachedSubTabsByLink.removeValue(forKey: k)
+            }
+        }
+        if let data = try? JSONEncoder().encode(cachedSubTabsByLink) {
+            UserDefaults.standard.set(data, forKey: subTabsDefaultsKey)
+        }
+    }
 
     public init(link: String, title: String) {
         self.link = link
@@ -3487,6 +3512,10 @@ public struct PageFeedView: View {
         let cached = Self.cachedSubTabsByLink[Self.normalizedComparisonKey(link)] ?? []
         self._subTabs = State(initialValue: cached)
         self._didResolveInitialLayout = State(initialValue: !cached.isEmpty)
+        if let first = cached.first {
+            self._selectedTabID = State(initialValue: first.id)
+            self._scrolledTabID = State(initialValue: first.id)
+        }
     }
 
     private var activeTab: HomeSection {
@@ -3719,7 +3748,7 @@ public struct PageFeedView: View {
                         await loadSubTab(tabID: tabID, url: tabURL, force: true)
                     }
                 }
-                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectStyle(.automatic, for: .top)
             }
         }
         .task(id: "\(tabID)-\(isCurrentTab)-\(didResolveInitialLayout)") {
@@ -3778,7 +3807,7 @@ public struct PageFeedView: View {
                     }
                     if let existingIdx {
                         let firstTab = resolvedTabs[existingIdx]
-                        Self.cachedSubTabsByLink[Self.normalizedComparisonKey(link)] = resolvedTabs
+                        Self.saveCachedSubTabs(resolvedTabs, for: link)
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                             subTabs = resolvedTabs
                         }
@@ -3814,7 +3843,10 @@ public struct PageFeedView: View {
                             style: ""
                         )
                         resolvedTabs.insert(originTab, at: 0)
-                        subTabs = resolvedTabs
+                        Self.saveCachedSubTabs(resolvedTabs, for: link)
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            subTabs = resolvedTabs
+                        }
                         if !initialSortResult.options.isEmpty {
                             sortOptionsByTab[originTab.id] = initialSortResult.options
                             if selectedSortIDByTab[originTab.id] == nil,
@@ -3840,7 +3872,10 @@ public struct PageFeedView: View {
                         }
                     }
                 } else {
-                    subTabs = resolvedTabs
+                    Self.saveCachedSubTabs(resolvedTabs, for: link)
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        subTabs = resolvedTabs
+                    }
                     let targetTab = preferredSavedID.flatMap { saved in
                         resolvedTabs.first(where: { $0.id == saved })
                     } ?? resolvedTabs.first(where: { $0.id == selectedTabID }) ?? resolvedTabs.first
@@ -4572,14 +4607,14 @@ public struct ProductCategoryBrowserView: View {
                             .padding(.top, 120)
                     }
                     .scrollDismissesKeyboard(.immediately)
-                    .scrollEdgeEffectStyle(.soft, for: .top)
+                    .scrollEdgeEffectStyle(.automatic, for: .top)
                 } else if groups.isEmpty {
                     ScrollView {
                         ContentUnavailableView("暂无数码分类数据", systemImage: "cpu")
                             .padding(.top, 80)
                     }
                     .scrollDismissesKeyboard(.immediately)
-                    .scrollEdgeEffectStyle(.soft, for: .top)
+                    .scrollEdgeEffectStyle(.automatic, for: .top)
                 } else if isSearching {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
@@ -4605,7 +4640,7 @@ public struct ProductCategoryBrowserView: View {
                         )
                     }
                     .scrollDismissesKeyboard(.immediately)
-                    .scrollEdgeEffectStyle(.soft, for: .top)
+                    .scrollEdgeEffectStyle(.automatic, for: .top)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 0) {
@@ -4635,7 +4670,7 @@ public struct ProductCategoryBrowserView: View {
                                     )
                                 }
                                 .scrollDismissesKeyboard(.immediately)
-                                .scrollEdgeEffectStyle(.soft, for: .top)
+                                .scrollEdgeEffectStyle(.automatic, for: .top)
                                 .containerRelativeFrame(.horizontal)
                                 .frame(maxHeight: .infinity)
                                 .id(grp.id)

@@ -596,7 +596,7 @@ public struct HomeView: View {
             .refreshable {
                 await viewModel.loadInitial(tab: tab, appState: appState, force: true)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollEdgeEffectStyle(.automatic, for: .top)
         }
     }
     @ViewBuilder
@@ -669,7 +669,7 @@ public struct HomeView: View {
         .refreshable {
             await viewModel.loadInitialServerTab(tab, appState: appState, force: true)
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
     }
 
     private struct HomePagerGeometry: Equatable {

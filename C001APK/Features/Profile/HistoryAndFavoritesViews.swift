@@ -188,7 +188,7 @@ public struct HistoryListView: View {
                 .refreshable {
                     await syncCloudHistory(force: true)
                 }
-                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectStyle(.automatic, for: .top)
             }
         }
         .c001PageBackground()
@@ -577,7 +577,7 @@ public struct FavoritesListView: View {
         .refreshable {
             await syncCloudFavorites(force: true)
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
         .c001PageBackground()
         .navigationTitle("收藏")
         .navigationBarTitleDisplayMode(.inline)
@@ -1357,7 +1357,7 @@ public struct LocalFollowListView: View {
                 .refreshable {
                     await syncCloudFollows(force: true)
                 }
-                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectStyle(.automatic, for: .top)
             }
         }
         .c001PageBackground()
@@ -1648,7 +1648,7 @@ private struct LoggedInPagedActivityPage: View {
                 .refreshable {
                     await reload(force: true)
                 }
-                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectStyle(.automatic, for: .top)
             }
         }
         .task(id: appState.sessionVersion) {

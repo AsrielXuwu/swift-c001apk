@@ -335,7 +335,7 @@ public struct SearchView: View {
                 loadHotRanking: appState.settings.showSearchHotRanking
             )
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
     }
 
     @ViewBuilder
@@ -531,7 +531,7 @@ public struct SearchView: View {
         .refreshable {
             await viewModel.submitSearch(viewModel.submittedKeyword, category: cat, appState: appState, force: true)
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
     }
     }
 }
@@ -772,7 +772,7 @@ public struct ScopedSearchView: View {
         .listStyle(.insetGrouped)
         .scrollDismissesKeyboard(.immediately)
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
     }
 
     private func suggestionsView(query: String, suggestions: [String]) -> some View {
@@ -863,7 +863,7 @@ public struct ScopedSearchView: View {
             .refreshable {
                 await viewModel.submitSearch(viewModel.submittedKeyword, filter: filter, appState: appState, force: true)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollEdgeEffectStyle(.automatic, for: .top)
         }
     }
 }
@@ -953,6 +953,6 @@ private struct SearchSuggestionsListView: View {
         .listStyle(.insetGrouped)
         .scrollDismissesKeyboard(.immediately)
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
     }
 }

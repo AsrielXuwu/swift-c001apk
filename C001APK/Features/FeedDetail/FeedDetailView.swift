@@ -503,7 +503,7 @@ public struct FeedDetailView: View {
             .refreshable {
                 await viewModel.loadAll(appState: appState, forceRefreshDetail: true)
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollEdgeEffectStyle(.automatic, for: .top)
         }
         .overlay(alignment: .bottomTrailing) {
             floatingVerticalActionBar(for: feed)

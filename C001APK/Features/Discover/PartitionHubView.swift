@@ -83,6 +83,7 @@ public struct PartitionHubView: View {
     @State private var placedWidgets: [PlacedPartitionWidget] = Self.loadSavedWidgets()
     @State private var isEditing = false
     @State private var showAddWidgetSheet = false
+    @State private var lastLongPressEditAt: Date = .distantPast
 
     // Fixed-coordinate-space long-press + drag reorder state
     @State private var draggingWidgetID: String?
@@ -226,7 +227,7 @@ public struct PartitionHubView: View {
             }
         }
         .scrollDisabled(draggingWidgetID != nil || resizingWidgetID != nil)
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
         .c001PageBackground()
         .navigationTitle("分区")
         .navigationBarTitleDisplayMode(.inline)
@@ -440,6 +441,7 @@ public struct PartitionHubView: View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         Button {
+            guard !isEditing, Date().timeIntervalSince(lastLongPressEditAt) > 0.6 else { return }
             trigger(definition, transitionID: "partition-widget-\(item.id)")
         } label: {
             widgetCardInterior(
@@ -459,6 +461,7 @@ public struct PartitionHubView: View {
             !isEditing
             ? LongPressGesture(minimumDuration: 0.34)
                 .onEnded { _ in
+                    lastLongPressEditAt = Date()
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                         isEditing = true
