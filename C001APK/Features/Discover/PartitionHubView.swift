@@ -56,7 +56,7 @@ private enum PartitionWidgetCategory: String, CaseIterable, Identifiable {
 }
 
 private enum PartitionWidgetAction: Sendable {
-    case route((String) -> AppRoute)
+    case route(@Sendable (String) -> AppRoute)
     case rawLink(String, String)
     case homeTab(HomeDisplayTab)
 }

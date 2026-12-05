@@ -21,7 +21,7 @@ public struct InAppWebView: View {
     @State private var commandToken = 0
     @State private var pendingCommand: WebCommand?
 
-    private enum WebCommand {
+    fileprivate enum WebCommand {
         case goBack
         case goForward
         case reload
@@ -280,35 +280,54 @@ private struct WebViewRepresentable: UIViewRepresentable {
             self.onThemeColorSampled = onThemeColorSampled
         }
 
+        private func emitState(from wv: WKWebView) {
+            onStateChange(WebViewStateSnapshot(
+                url: wv.url,
+                title: wv.title,
+                isLoading: wv.isLoading,
+                estimatedProgress: wv.estimatedProgress,
+                canGoBack: wv.canGoBack,
+                canGoForward: wv.canGoForward
+            ))
+        }
+
         func attachObservers(to webView: WKWebView) {
             observations.removeAll()
-            let emit: (WKWebView) -> Void = { [weak self] wv in
-                self?.onStateChange(WebViewStateSnapshot(
-                    url: wv.url,
-                    title: wv.title,
-                    isLoading: wv.isLoading,
-                    estimatedProgress: wv.estimatedProgress,
-                    canGoBack: wv.canGoBack,
-                    canGoForward: wv.canGoForward
-                ))
-            }
-            observations.append(webView.observe(\.url, options: [.new]) { wv, _ in
-                Task { @MainActor in emit(wv) }
+            observations.append(webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
+                Task { @MainActor [weak self, weak wv] in
+                    guard let self, let wv else { return }
+                    self.emitState(from: wv)
+                }
             })
-            observations.append(webView.observe(\.title, options: [.new]) { wv, _ in
-                Task { @MainActor in emit(wv) }
+            observations.append(webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
+                Task { @MainActor [weak self, weak wv] in
+                    guard let self, let wv else { return }
+                    self.emitState(from: wv)
+                }
             })
-            observations.append(webView.observe(\.isLoading, options: [.new]) { wv, _ in
-                Task { @MainActor in emit(wv) }
+            observations.append(webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
+                Task { @MainActor [weak self, weak wv] in
+                    guard let self, let wv else { return }
+                    self.emitState(from: wv)
+                }
             })
-            observations.append(webView.observe(\.estimatedProgress, options: [.new]) { wv, _ in
-                Task { @MainActor in emit(wv) }
+            observations.append(webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
+                Task { @MainActor [weak self, weak wv] in
+                    guard let self, let wv else { return }
+                    self.emitState(from: wv)
+                }
             })
-            observations.append(webView.observe(\.canGoBack, options: [.new]) { wv, _ in
-                Task { @MainActor in emit(wv) }
+            observations.append(webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in
+                Task { @MainActor [weak self, weak wv] in
+                    guard let self, let wv else { return }
+                    self.emitState(from: wv)
+                }
             })
-            observations.append(webView.observe(\.canGoForward, options: [.new]) { wv, _ in
-                Task { @MainActor in emit(wv) }
+            observations.append(webView.observe(\.canGoForward, options: [.new]) { [weak self] wv, _ in
+                Task { @MainActor [weak self, weak wv] in
+                    guard let self, let wv else { return }
+                    self.emitState(from: wv)
+                }
             })
         }
 
