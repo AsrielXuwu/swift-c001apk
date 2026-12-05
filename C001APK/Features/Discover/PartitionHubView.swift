@@ -81,16 +81,23 @@ public struct PartitionHubView: View {
     @State private var placedWidgets: [PlacedPartitionWidget] = Self.loadSavedWidgets()
     @State private var isEditing = false
     @State private var showAddWidgetSheet = false
+
+    // Fixed-coordinate-space drag reorder state
     @State private var draggingWidgetID: String?
     @State private var dragOriginFrame: CGRect?
     @State private var dragTranslation: CGSize = .zero
+    @State private var lastSwapTime: Date = .distantPast
+
+    // Fixed-coordinate-space drag resize state
     @State private var resizingWidgetID: String?
     @State private var resizeOriginSize: CGSize?
     @State private var resizeStartMode: PartitionWidgetSize?
     @State private var liveResizeSize: CGSize?
+
     @State private var gridWidth: CGFloat = 0
 
     private static let storageKey = "c001apk.partitionWidgets.v2"
+    private static let gridSpaceName = "partitionGridCoordinateSpace"
 
     public init() {}
 
@@ -192,7 +199,7 @@ public struct PartitionHubView: View {
         let visiblePlaced = placedWidgets.filter { map[$0.id] != nil }
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 if visiblePlaced.isEmpty {
                     ContentUnavailableView {
                         Label("暂无小组件", systemImage: "square.grid.2x2")
@@ -210,9 +217,9 @@ public struct PartitionHubView: View {
                     .padding(.top, 80)
                 } else {
                     widgetGrid(placed: visiblePlaced, catalogByID: map)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
-                        .padding(.bottom, 24)
+                        .padding(.horizontal, 22)
+                        .padding(.top, 16)
+                        .padding(.bottom, 28)
                 }
             }
         }
@@ -233,13 +240,7 @@ public struct PartitionHubView: View {
                     withAnimation(.snappy(duration: 0.25)) {
                         isEditing.toggle()
                         if !isEditing {
-                            draggingWidgetID = nil
-                            dragOriginFrame = nil
-                            dragTranslation = .zero
-                            resizingWidgetID = nil
-                            resizeOriginSize = nil
-                            resizeStartMode = nil
-                            liveResizeSize = nil
+                            resetInteractionState()
                         }
                     }
                 } label: {
@@ -280,13 +281,23 @@ public struct PartitionHubView: View {
         }
     }
 
+    private func resetInteractionState() {
+        draggingWidgetID = nil
+        dragOriginFrame = nil
+        dragTranslation = .zero
+        resizingWidgetID = nil
+        resizeOriginSize = nil
+        resizeStartMode = nil
+        liveResizeSize = nil
+    }
+
     @ViewBuilder
     private func widgetGrid(
         placed: [PlacedPartitionWidget],
         catalogByID: [String: PartitionWidgetDefinition]
     ) -> some View {
-        let spacing: CGFloat = 14
-        let effectiveWidth = max(280, gridWidth)
+        let spacing: CGFloat = 18
+        let effectiveWidth = max(260, gridWidth)
         let layout = Self.computeGridLayout(
             items: placed,
             totalWidth: effectiveWidth,
@@ -300,7 +311,6 @@ public struct PartitionHubView: View {
                     let isResizing = (resizingWidgetID == item.id)
                     let activeOrigin = isDragging ? (dragOriginFrame ?? frame) : frame
                     let activeSize = (isResizing ? liveResizeSize : nil) ?? frame.size
-                    // Lock internal layout structure to `resizeStartMode` while resizing to prevent HStack/VStack twitching
                     let lockedLayoutMode = isResizing ? (resizeStartMode ?? item.size) : item.size
                     let posX = activeOrigin.minX + (isDragging ? dragTranslation.width : 0)
                     let posY = activeOrigin.minY + (isDragging ? dragTranslation.height : 0)
@@ -319,19 +329,26 @@ public struct PartitionHubView: View {
                     .scaleEffect(isDragging ? 1.04 : 1.0)
                     .zIndex(isDragging ? 100 : (isResizing ? 90 : 1))
                     .gesture(
-                        isEditing ? DragGesture(minimumDistance: 2)
+                        isEditing ? DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.gridSpaceName))
                             .onChanged { value in
                                 guard resizingWidgetID == nil else { return }
-                                if draggingWidgetID != item.id {
-                                    draggingWidgetID = item.id
-                                    dragOriginFrame = frame
+                                var noAnim = Transaction()
+                                noAnim.animation = nil
+                                withTransaction(noAnim) {
+                                    if draggingWidgetID != item.id {
+                                        draggingWidgetID = item.id
+                                        dragOriginFrame = frame
+                                    }
+                                    dragTranslation = value.translation
                                 }
-                                dragTranslation = value.translation
+
                                 let origin = dragOriginFrame ?? frame
                                 let draggedCenter = CGPoint(
                                     x: origin.midX + value.translation.width,
                                     y: origin.midY + value.translation.height
                                 )
+                                let now = Date()
+                                guard now.timeIntervalSince(lastSwapTime) >= 0.16 else { return }
                                 if let targetID = Self.nearestSwapTarget(
                                     draggedID: item.id,
                                     draggedCenter: draggedCenter,
@@ -341,7 +358,8 @@ public struct PartitionHubView: View {
                                    let fromIdx = placedWidgets.firstIndex(where: { $0.id == item.id }),
                                    let toIdx = placedWidgets.firstIndex(where: { $0.id == targetID }),
                                    fromIdx != toIdx {
-                                    withAnimation(.snappy(duration: 0.22)) {
+                                    lastSwapTime = now
+                                    withAnimation(.snappy(duration: 0.24)) {
                                         let moved = placedWidgets.remove(at: fromIdx)
                                         placedWidgets.insert(moved, at: toIdx)
                                     }
@@ -359,6 +377,7 @@ public struct PartitionHubView: View {
                 }
             }
         }
+        .coordinateSpace(name: Self.gridSpaceName)
         .frame(maxWidth: .infinity, minHeight: layout.totalHeight, maxHeight: layout.totalHeight, alignment: .topLeading)
         .onGeometryChange(for: CGFloat.self) { geo in
             geo.size.width
@@ -380,7 +399,7 @@ public struct PartitionHubView: View {
         spacing: CGFloat
     ) -> some View {
         let shape = widgetShape(for: lockedLayoutMode)
-        let iconInset = max(8, (unitSize - 28.0) / 2.0)
+        let iconInset = max(10, (unitSize - 34.0) / 2.0)
 
         Button {
             trigger(definition)
@@ -397,50 +416,7 @@ public struct PartitionHubView: View {
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!isEditing)
-        .contextMenu {
-            Menu("调整尺寸", systemImage: "arrow.up.left.and.arrow.down.right") {
-                ForEach(PartitionWidgetSize.allCases) { sz in
-                    Button {
-                        resizeWidget(id: item.id, to: sz)
-                    } label: {
-                        HStack {
-                            Text(sz.displayName)
-                            if item.size == sz {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            }
-
-            Button {
-                withAnimation(.snappy(duration: 0.25)) {
-                    isEditing = true
-                }
-            } label: {
-                Label("编辑布局与拖动位置", systemImage: "slider.horizontal.3")
-            }
-
-            Button(role: .destructive) {
-                withAnimation(.snappy(duration: 0.24)) {
-                    placedWidgets.removeAll { $0.id == item.id }
-                    persistWidgets(placedWidgets)
-                }
-            } label: {
-                Label("移除小组件", systemImage: "trash")
-            }
-        } preview: {
-            widgetCardInterior(
-                size: lockedLayoutMode,
-                definition: definition,
-                unitSize: unitSize,
-                iconInset: iconInset
-            )
-            .frame(width: frameSize.width, height: frameSize.height, alignment: .topLeading)
-            .background(.regularMaterial, in: shape)
-            .clipShape(shape)
-        }
-        // Outer non-glass overlays so delete badge & resize grip are NEVER covered by iOS 26 glass layers
+        // Outer non-glass overlays so delete badge & resize grip sit cleanly above iOS 26 glass specular layers
         .overlay(alignment: .topLeading) {
             if isEditing {
                 Button {
@@ -465,21 +441,25 @@ public struct PartitionHubView: View {
             if isEditing {
                 ControlCenterResizeGrip(isCircular: lockedLayoutMode == .s1x1 || lockedLayoutMode == .s2x1)
                     .padding(lockedLayoutMode == .s1x1 ? 4 : 8)
-                    .contentShape(Rectangle().inset(by: -10))
+                    .contentShape(Rectangle().inset(by: -12))
                     .gesture(
-                        DragGesture(minimumDistance: 2)
+                        DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.gridSpaceName))
                             .onChanged { value in
-                                if resizingWidgetID != item.id {
-                                    resizingWidgetID = item.id
-                                    resizeOriginSize = frameSize
-                                    resizeStartMode = item.size
+                                var noAnim = Transaction()
+                                noAnim.animation = nil
+                                withTransaction(noAnim) {
+                                    if resizingWidgetID != item.id {
+                                        resizingWidgetID = item.id
+                                        resizeOriginSize = frameSize
+                                        resizeStartMode = item.size
+                                    }
+                                    guard let baseSize = resizeOriginSize else { return }
+                                    let maxW = totalWidth
+                                    let maxH = unitSize * 2.0 + spacing
+                                    let w = max(unitSize, min(maxW, baseSize.width + value.translation.width))
+                                    let h = max(unitSize, min(maxH, baseSize.height + value.translation.height))
+                                    liveResizeSize = CGSize(width: w, height: h)
                                 }
-                                guard let baseSize = resizeOriginSize else { return }
-                                let maxW = totalWidth
-                                let maxH = unitSize * 2.0 + spacing
-                                let w = max(unitSize, min(maxW, baseSize.width + value.translation.width))
-                                let h = max(unitSize, min(maxH, baseSize.height + value.translation.height))
-                                liveResizeSize = CGSize(width: w, height: h)
                             }
                             .onEnded { _ in
                                 let finalSize = liveResizeSize ?? frameSize
@@ -515,13 +495,13 @@ public struct PartitionHubView: View {
         iconInset: CGFloat
     ) -> some View {
         // Strict X × 4 grid-point alignment:
-        // Every card places its 28×28 icon at exact (x: iconInset, y: iconInset),
-        // which is the center of its top-left 1×1 grid cell across 1×1, 2×1, 2×2, and 4×2.
+        // Every card places its 34×34 icon at exact (x: iconInset, y: iconInset),
+        // centered inside its top-left 1×1 grid cell across 1×1, 2×1, 2×2, and 4×2.
         ZStack(alignment: .topLeading) {
             Image(systemName: definition.systemImage)
-                .font(.system(size: 22, weight: .semibold))
+                .font(.system(size: 26, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
-                .frame(width: 28, height: 28)
+                .frame(width: 34, height: 34)
                 .offset(x: iconInset, y: iconInset)
                 .accessibilityLabel(definition.title)
 
@@ -531,23 +511,23 @@ public struct PartitionHubView: View {
 
             case .s2x1:
                 Text(definition.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .frame(maxHeight: .infinity, alignment: .center)
-                    .padding(.leading, iconInset + 28 + 10)
+                    .frame(height: unitSize, alignment: .center)
+                    .padding(.leading, iconInset + 34 + 10)
                     .padding(.trailing, 16)
 
             case .s2x2, .s4x2:
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Spacer(minLength: 0)
                     Text(definition.title)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 16.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if !definition.subtitle.isEmpty {
                         Text(definition.subtitle)
-                            .font(.caption)
+                            .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
@@ -608,7 +588,7 @@ public struct PartitionHubView: View {
         totalWidth: CGFloat,
         spacing: CGFloat
     ) -> GridLayoutResult {
-        let unitSize = max(56, (totalWidth - spacing * 3.0) / 4.0)
+        let unitSize = max(54, (totalWidth - spacing * 3.0) / 4.0)
 
         var occupied: [[Bool]] = []
         func isFree(col: Int, row: Int, colSpan: Int, rowSpan: Int) -> Bool {
@@ -678,7 +658,7 @@ public struct PartitionHubView: View {
             let dx = rect.midX - draggedCenter.x
             let dy = rect.midY - draggedCenter.y
             let dist = hypot(dx, dy)
-            if dist < max(unitSize * 0.72, 48) && dist < bestDistance {
+            if dist < max(unitSize * 0.68, 46) && dist < bestDistance {
                 bestDistance = dist
                 bestID = id
             }

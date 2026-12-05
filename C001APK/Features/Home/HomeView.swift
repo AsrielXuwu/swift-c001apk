@@ -1079,11 +1079,11 @@ private struct HomeToolbarCategoryStrip: View {
                                 .lineLimit(1)
                                 .fixedSize()
                                 .padding(.horizontal, 10)
-                                .frame(height: 24)
+                                .frame(height: 28)
                                 .background {
                                     if isSelected {
                                         Capsule()
-                                            .fill(Color.primary.opacity(0.11))
+                                            .fill(Color.primary.opacity(0.12))
                                             .matchedGeometryEffect(id: "home-toolbar-cat-pill", in: pillNamespace)
                                     }
                                 }
@@ -1093,10 +1093,12 @@ private struct HomeToolbarCategoryStrip: View {
                         .id(item.id)
                     }
                 }
-                .padding(.horizontal, 2)
+                .padding(.horizontal, 4)
             }
-            .frame(maxWidth: 220, minHeight: 24, maxHeight: 24)
-            .clipped()
+            .frame(maxWidth: 224, minHeight: 36, maxHeight: 36)
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+            .glassEffect(.regular.interactive(), in: .capsule)
             .onAppear {
                 proxy.scrollTo(selection.id, anchor: .center)
             }

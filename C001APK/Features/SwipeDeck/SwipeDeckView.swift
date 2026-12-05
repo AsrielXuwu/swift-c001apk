@@ -714,19 +714,19 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
             animateSpring(to: CGFloat(committedIndex), velocity: 0)
         }
 
-        reconcileMountedCards(centerIndex: Int(round(currentPhase)))
+        reconcileMountedCards(centerIndex: Int(round(currentPhase)), pruneOutOfWindow: !isDragging && displayLink == nil)
         refreshMountedCardsContent(isDraggingNow: isDragging)
         layoutMountedCardFrames()
         applyCoverFlowTransforms(phase: currentPhase)
     }
 
-    private func reconcileMountedCards(centerIndex: Int) {
+    private func reconcileMountedCards(centerIndex: Int, pruneOutOfWindow: Bool = true) {
         guard !cards.isEmpty, let cardBuilder else {
             for (_, m) in mountedByID { unmount(m.host) }
             mountedByID.removeAll()
             return
         }
-        let radius = isOverviewMode ? 2 : 1
+        let radius = isOverviewMode ? 3 : 2
         let low = max(0, centerIndex - radius)
         let high = min(cards.count - 1, centerIndex + radius)
 
@@ -752,9 +752,11 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
             }
         }
 
-        for (id, mounted) in mountedByID where !keepIDs.contains(id) {
-            unmount(mounted.host)
-            mountedByID.removeValue(forKey: id)
+        if pruneOutOfWindow {
+            for (id, mounted) in mountedByID where !keepIDs.contains(id) {
+                unmount(mounted.host)
+                mountedByID.removeValue(forKey: id)
+            }
         }
     }
 
@@ -787,22 +789,28 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
     }
 
     private func applyCoverFlowTransforms(phase: CGFloat) {
-        let stride = max(210, cardSize.width * 0.78)
+        let edgeClearance = isOverviewMode ? max(150, cardSize.width * 0.44) : max(195, cardSize.width * 0.58)
+        let stackStep = isOverviewMode ? max(92, cardSize.width * 0.28) : max(112, cardSize.width * 0.34)
         for (_, mounted) in mountedByID {
             let t = CGFloat(mounted.index) - phase
             let absT = abs(t)
             let isFront = absT < 0.35
 
-            let x = t * stride
-            let y = absT * 6.0
-            let scale = max(0.84, 1.0 - min(1.2, absT) * 0.14)
-            let tiltRad = max(-36.0, min(36.0, Double(-t) * 26.0)) * (.pi / 180.0)
-            let opacity = Float(max(0.0, 1.0 - max(0.0, Double(absT) - 0.85) * 0.82))
+            let sign: CGFloat = t >= 0 ? 1 : -1
+            let x: CGFloat = absT <= 1.0
+                ? (t * edgeClearance)
+                : (sign * (edgeClearance + (absT - 1.0) * stackStep))
+            let y = absT * 5.0
+            let zTranslate = -min(2.5, absT) * 95.0
+            let scale = max(0.78, 1.0 - min(1.5, absT) * 0.14)
+            let tiltRad = max(-56.0, min(56.0, Double(-t) * 48.0)) * (.pi / 180.0)
+            let fadeStart = isOverviewMode ? 2.1 : 1.25
+            let opacity = Float(max(0.0, 1.0 - max(0.0, Double(absT) - fadeStart) * 0.85))
             let zPos = CGFloat(100.0 - Double(absT) * 20.0)
 
             var transform = CATransform3DIdentity
-            transform.m34 = -1.0 / 900.0
-            transform = CATransform3DTranslate(transform, x, y, 0)
+            transform.m34 = -1.0 / 680.0
+            transform = CATransform3DTranslate(transform, x, y, zTranslate)
             transform = CATransform3DRotate(transform, CGFloat(tiltRad), 0, 1, 0)
             transform = CATransform3DScale(transform, scale, scale, 1)
 
@@ -811,7 +819,7 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
             layer.opacity = opacity
             layer.zPosition = zPos
             layer.shadowColor = UIColor.black.cgColor
-            layer.shadowOpacity = isFront ? 0.14 : Float(max(0.03, 0.09 - Double(absT) * 0.04))
+            layer.shadowOpacity = isFront ? 0.14 : Float(max(0.03, 0.09 - Double(absT) * 0.03))
             layer.shadowRadius = isFront ? 14 : 8
             layer.shadowOffset = CGSize(width: 0, height: 6)
 
@@ -880,7 +888,7 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
                 nextPhase = min(maxIdx + 0.26, maxIdx + (nextPhase - maxIdx) * 0.35)
             }
             currentPhase = nextPhase
-            reconcileMountedCards(centerIndex: Int(round(nextPhase)))
+            reconcileMountedCards(centerIndex: Int(round(nextPhase)), pruneOutOfWindow: false)
             applyCoverFlowTransforms(phase: nextPhase)
 
         case .ended, .cancelled:
@@ -932,13 +940,13 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
         phaseVelocity += accel * dt
         currentPhase += phaseVelocity * dt
 
-        reconcileMountedCards(centerIndex: Int(round(currentPhase)))
+        reconcileMountedCards(centerIndex: Int(round(currentPhase)), pruneOutOfWindow: false)
         applyCoverFlowTransforms(phase: currentPhase)
 
         if abs(displacement) < 0.002 && abs(phaseVelocity) < 0.02 {
             currentPhase = targetPhase
             stopSpring()
-            reconcileMountedCards(centerIndex: committedIndex)
+            reconcileMountedCards(centerIndex: committedIndex, pruneOutOfWindow: true)
             applyCoverFlowTransforms(phase: currentPhase)
             coordinator?.parent.onDragStateChanged(false)
             coordinator?.parent.onCommitIndex(committedIndex)
