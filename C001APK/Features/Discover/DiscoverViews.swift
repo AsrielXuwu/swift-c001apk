@@ -166,6 +166,13 @@ public struct TopicDetailView: View {
                             .scrollTargetBehavior(.paging)
                             .scrollPosition(id: $scrolledTabID)
                             .scrollClipDisabled()
+                            .onAppear {
+                                var tx = Transaction(animation: nil)
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    horizontalProxy.scrollTo(activeTabID, anchor: .leading)
+                                }
+                            }
                             .onScrollGeometryChange(for: HorizontalPagerGeometry.self) { geo in
                                 HorizontalPagerGeometry(
                                     containerWidth: geo.containerSize.width,
@@ -281,6 +288,13 @@ public struct TopicDetailView: View {
                 }
             }
             .animation(.snappy(duration: 0.24), value: !currentSortOptions.isEmpty)
+            .sheet(isPresented: $showConfigCompareSheet) {
+                ProductCompareSheet(
+                    productTitle: title.isEmpty ? "版本配置对比" : title,
+                    variants: configVariants,
+                    preloadedSectionsByID: [:]
+                )
+            }
             .onChange(of: scrolledTabID) { _, newValue in
                 guard !pagerAligner.shouldIgnoreScrolledChange(newValue) else { return }
                 if let newValue, newValue != activeTabID {
@@ -349,7 +363,8 @@ public struct TopicDetailView: View {
                 }
                 didResolveTopicMetadata = true
                 if let initialTab {
-                    await reloadFeeds(for: initialTab, force: !loadedTabs.contains(initialTab.id) && !loadingTabs.contains(initialTab.id))
+                    let shouldForce = !loadedTabs.contains(initialTab.id) && !loadingTabs.contains(initialTab.id)
+                    Task { await reloadFeeds(for: initialTab, force: shouldForce) }
                 }
             }
         }
@@ -485,6 +500,14 @@ public struct TopicDetailView: View {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 48)
+                            .task(id: "\(tabItem.id)-\(isCurrentTab)-\(didResolveTopicMetadata)-\(isLoadingTab)") {
+                                guard isCurrentTab,
+                                      didResolveTopicMetadata,
+                                      !loadedTabs.contains(tabItem.id),
+                                      !loadingTabs.contains(tabItem.id),
+                                      !failedTabs.contains(tabItem.id) else { return }
+                                Task { await reloadFeeds(for: tabItem, force: false) }
+                            }
                     } else if hasFailed && rows.isEmpty {
                         ContentUnavailableView {
                             Label("加载失败", systemImage: "exclamationmark.triangle")
@@ -890,6 +913,13 @@ public struct ProductDetailView: View {
                             .scrollTargetBehavior(.paging)
                             .scrollPosition(id: $scrolledTabID)
                             .scrollClipDisabled()
+                            .onAppear {
+                                var tx = Transaction(animation: nil)
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    horizontalProxy.scrollTo(activeTabID, anchor: .leading)
+                                }
+                            }
                             .onScrollGeometryChange(for: HorizontalPagerGeometry.self) { geo in
                                 HorizontalPagerGeometry(
                                     containerWidth: geo.containerSize.width,
@@ -3483,6 +3513,9 @@ public struct PageFeedView: View {
     @State private var pagerAligner = HorizontalPagerAligner()
     @State private var hasInitialized = false
     @State private var didResolveInitialLayout = false
+    @State private var configVariants: [ProductConfigVariant] = []
+    @State private var configProductID: String = ""
+    @State private var showConfigCompareSheet = false
 
     private struct CachedSubTabRecord: Codable {
         let id: String
@@ -3744,6 +3777,53 @@ public struct PageFeedView: View {
                     .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if rows.isEmpty && !configVariants.isEmpty {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: 10)
+                        LazyVStack(spacing: 10) {
+                            ForEach(configVariants) { variant in
+                                Button {
+                                    if configVariants.count >= 2 {
+                                        showConfigCompareSheet = true
+                                    } else if !configProductID.isEmpty {
+                                        appState.push(.product(id: configProductID, initialTitle: title, transitionID: nil))
+                                    }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(variant.title)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(.primary)
+                                            let subtitleText = [variant.ram.isEmpty ? nil : variant.ram, variant.rom.isEmpty ? nil : variant.rom, variant.keywords.isEmpty ? nil : variant.keywords]
+                                                .compactMap { $0 }
+                                                .joined(separator: " · ")
+                                            if !subtitleText.isEmpty {
+                                                Text(subtitleText)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(2)
+                                            }
+                                        }
+                                        Spacer()
+                                        if !variant.price.isEmpty {
+                                            Text(variant.price)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                    .padding(14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .c001CardStyle(cornerRadius: 20)
+                                    .padding(.horizontal, 12)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.bottom, 16)
+                    }
+                }
+                .scrollEdgeEffectStyle(.soft, for: .top)
             } else if rows.isEmpty {
                 ContentUnavailableView("暂无内容", systemImage: "tray")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3919,6 +3999,13 @@ public struct PageFeedView: View {
                 subTabs = []
                 selectedTabID = link
                 let cleaned = applySortExtraction(initial, for: link)
+                if cleaned.isEmpty, let pid = Self.extractConfigProductID(from: link) {
+                    configProductID = pid
+                    let cfg = await API.productConfig(productID: pid, tabURL: link)
+                    if !cfg.variants.isEmpty {
+                        configVariants = cfg.variants
+                    }
+                }
                 rowsByTab[link] = cleaned
                 pageByTab[link] = 1
                 hasMoreByTab[link] = !cleaned.isEmpty
@@ -3992,6 +4079,28 @@ public struct PageFeedView: View {
 
     private func normalizedComparisonKey(_ raw: String) -> String {
         Self.normalizedComparisonKey(raw)
+    }
+
+    private static func extractConfigProductID(from raw: String) -> String? {
+        let lower = raw.lowercased()
+        guard lower.contains("configlist") || lower.contains("product/config") else { return nil }
+        let normalized = raw.replacingOccurrences(of: "#/", with: "/")
+        let candidates = [normalized, normalized.removingPercentEncoding ?? normalized]
+        for candidate in candidates {
+            if let comp = URLComponents(string: candidate), let items = comp.queryItems {
+                if let pid = items.first(where: { ["id", "productId", "product_id"].contains($0.name) })?.value,
+                   !pid.isEmpty {
+                    return pid
+                }
+                if let nested = items.first(where: { $0.name == "url" })?.value,
+                   let nestedComp = URLComponents(string: nested),
+                   let pid = nestedComp.queryItems?.first(where: { ["id", "productId", "product_id"].contains($0.name) })?.value,
+                   !pid.isEmpty {
+                    return pid
+                }
+            }
+        }
+        return nil
     }
 
     private static func normalizedComparisonKey(_ raw: String) -> String {
