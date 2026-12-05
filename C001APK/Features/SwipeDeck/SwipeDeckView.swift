@@ -167,8 +167,12 @@ public struct SwipeDeckView: View {
                                     dragProgress = 0
                                     isHorizontalDragging = false
                                 }
-                                preheatUpcomingCards(from: target)
-                                Task { await viewModel.loadMoreIfNeeded(appState: appState) }
+                                Task {
+                                    try? await Task.sleep(for: .milliseconds(260))
+                                    guard !Task.isCancelled else { return }
+                                    preheatUpcomingCards(from: target)
+                                    await viewModel.loadMoreIfNeeded(appState: appState)
+                                }
                             }
                     )
                 }
@@ -302,7 +306,6 @@ private struct SwipeCoverFlowMotionModifier: ViewModifier, @MainActor Animatable
     func body(content: Content) -> some View {
         let t = CGFloat(slot) - phase
         let absT = abs(t)
-        let isFront = absT < 0.25
         let sign: CGFloat = t >= 0 ? 1 : -1
 
         let edgeClearance = max(225, cardWidth * 0.68)
@@ -323,12 +326,6 @@ private struct SwipeCoverFlowMotionModifier: ViewModifier, @MainActor Animatable
             .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.48)
             .offset(x: x, y: y)
             .opacity(opacity)
-            .shadow(
-                color: .black.opacity(isFront ? 0.14 : max(0.03, 0.09 - Double(absT) * 0.03)),
-                radius: isFront ? 14 : 8,
-                x: 0,
-                y: 6
-            )
             .zIndex(zIdx)
     }
 }
@@ -543,6 +540,11 @@ private struct SwipeFeedCardItemView: View {
         }
         .frame(width: cardWidth, height: cardHeight)
         .c001CardStyle(cornerRadius: 28)
+        .background {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3)
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
