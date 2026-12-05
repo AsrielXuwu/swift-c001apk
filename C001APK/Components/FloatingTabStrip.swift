@@ -702,6 +702,15 @@ public struct ActiveContentScrollViewBinder: UIViewControllerRepresentable {
                 if navChild.contentScrollView(for: .top) !== scrollView {
                     navChild.setContentScrollView(scrollView, for: .top)
                 }
+                DispatchQueue.main.async { [weak navChild, weak scrollView] in
+                    guard let navChild, let scrollView else { return }
+                    if navChild.contentScrollView(for: .top) !== scrollView {
+                        navChild.setContentScrollView(scrollView, for: .top)
+                    }
+                    if navChild.contentScrollView(for: .bottom) !== scrollView {
+                        navChild.setContentScrollView(scrollView, for: .bottom)
+                    }
+                }
             }
         }
 

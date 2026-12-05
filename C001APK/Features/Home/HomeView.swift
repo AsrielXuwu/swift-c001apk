@@ -533,7 +533,7 @@ public struct HomeView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 0).id("home-top-\(HomeDisplayTab.builtin(tab).id)")
+                    Color.clear.frame(height: 10).id("home-top-\(HomeDisplayTab.builtin(tab).id)")
                     LazyVStack(spacing: 10) {
                         if (!hasLoaded || isLoading) && rows.isEmpty {
                             ProgressView()
@@ -607,7 +607,7 @@ public struct HomeView: View {
 
         ScrollView {
             VStack(spacing: 0) {
-                Color.clear.frame(height: 0).id("home-top-\(HomeDisplayTab.server(tab).id)")
+                Color.clear.frame(height: 10).id("home-top-\(HomeDisplayTab.server(tab).id)")
                 LazyVStack(spacing: 10) {
                     if isLoading && rows.isEmpty {
                         ProgressView()

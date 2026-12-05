@@ -3478,9 +3478,15 @@ public struct PageFeedView: View {
     @State private var hasInitialized = false
     @State private var didResolveInitialLayout = false
 
+    @MainActor
+    private static var cachedSubTabsByLink: [String: [HomeSection]] = [:]
+
     public init(link: String, title: String) {
         self.link = link
         self.title = title
+        let cached = Self.cachedSubTabsByLink[Self.normalizedComparisonKey(link)] ?? []
+        self._subTabs = State(initialValue: cached)
+        self._didResolveInitialLayout = State(initialValue: !cached.isEmpty)
     }
 
     private var activeTab: HomeSection {
@@ -3559,27 +3565,30 @@ public struct PageFeedView: View {
             .navigationBarTitleDisplayMode(.inline)
             .animation(.snappy(duration: 0.24), value: subTabs.isEmpty)
             .toolbar {
-                if !subTabs.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) {
-                        ToolbarCategoryStrip(
-                            items: subTabs,
-                            selection: activeTab,
-                            titleProvider: \.title,
-                            maxWidth: 236,
-                            onSelect: { item in
-                                pagerAligner.clear()
-                                withAnimation(.snappy(duration: 0.24)) {
-                                    selectedTabID = item.id
+                ToolbarItem(placement: .topBarLeading) {
+                    Group {
+                        if !subTabs.isEmpty {
+                            ToolbarCategoryStrip(
+                                items: subTabs,
+                                selection: activeTab,
+                                titleProvider: \.title,
+                                maxWidth: 236,
+                                onSelect: { item in
+                                    pagerAligner.clear()
+                                    withAnimation(.snappy(duration: 0.24)) {
+                                        selectedTabID = item.id
+                                    }
+                                },
+                                onReselect: { item in
+                                    withAnimation(.snappy) {
+                                        proxy.scrollTo("page-top-\(item.id)", anchor: .top)
+                                    }
                                 }
-                            },
-                            onReselect: { item in
-                                withAnimation(.snappy) {
-                                    proxy.scrollTo("page-top-\(item.id)", anchor: .top)
-                                }
-                            }
-                        )
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            )
+                            .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
+                        }
                     }
+                    .animation(.spring(response: 0.34, dampingFraction: 0.86), value: subTabs.isEmpty)
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -3685,7 +3694,7 @@ public struct PageFeedView: View {
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: 0).id("page-top-\(tabID)")
+                        Color.clear.frame(height: 10).id("page-top-\(tabID)")
                         LazyVStack(spacing: 10) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
                                 HomeRowRenderer(row: row)
@@ -3769,7 +3778,10 @@ public struct PageFeedView: View {
                     }
                     if let existingIdx {
                         let firstTab = resolvedTabs[existingIdx]
-                        subTabs = resolvedTabs
+                        Self.cachedSubTabsByLink[Self.normalizedComparisonKey(link)] = resolvedTabs
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            subTabs = resolvedTabs
+                        }
                         if !initialSortResult.options.isEmpty {
                             sortOptionsByTab[firstTab.id] = initialSortResult.options
                             if selectedSortIDByTab[firstTab.id] == nil,
@@ -3917,6 +3929,10 @@ public struct PageFeedView: View {
     }
 
     private func normalizedComparisonKey(_ raw: String) -> String {
+        Self.normalizedComparisonKey(raw)
+    }
+
+    private static func normalizedComparisonKey(_ raw: String) -> String {
         API.pageTarget(from: raw).trimmingCharacters(in: CharacterSet(charactersIn: "/# "))
     }
 
@@ -4082,7 +4098,7 @@ public struct CoolPicView: View {
         } else {
             ScrollView {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 0).id("coolpic-top-\(sort)")
+                    Color.clear.frame(height: 10).id("coolpic-top-\(sort)")
                     LazyVStack(spacing: 10) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
                             HomeRowRenderer(row: row)

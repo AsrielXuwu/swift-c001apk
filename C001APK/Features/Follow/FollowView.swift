@@ -164,7 +164,7 @@ public struct FollowSegmentPageView: View {
         } else {
             ScrollView {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 0).id("follow-top-\(seg.rawValue)")
+                    Color.clear.frame(height: 8).id("follow-top-\(seg.rawValue)")
                     LazyVStack(spacing: 10) {
                         ForEach(Array(segRows.enumerated()), id: \.element.id) { index, row in
                             HomeRowRenderer(row: row)

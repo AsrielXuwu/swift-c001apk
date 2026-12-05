@@ -1642,7 +1642,7 @@ private struct LoggedInPagedActivityPage: View {
                             ProgressView().padding(.vertical, 16)
                         }
                     }
-                    .padding(.top, 2)
+                    .padding(.top, 10)
                     .padding(.bottom, 16)
                 }
                 .refreshable {
