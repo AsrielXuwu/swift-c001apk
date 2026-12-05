@@ -289,7 +289,7 @@ public struct SwipeDeckView: View {
     }
 }
 
-private struct SwipeCoverFlowMotionModifier: ViewModifier, Animatable {
+private struct SwipeCoverFlowMotionModifier: ViewModifier, @MainActor Animatable {
     var phase: CGFloat
     let slot: Int
     let cardWidth: CGFloat
