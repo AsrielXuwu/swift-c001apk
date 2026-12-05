@@ -382,8 +382,6 @@ private struct SwipeFeedCardItemView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onOpenFeed)
 
                 Spacer(minLength: 0)
 
@@ -442,6 +440,8 @@ private struct SwipeFeedCardItemView: View {
             .padding(.top, 6)
             .padding(.bottom, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpenFeed)
         }
         .frame(width: cardWidth, height: cardHeight)
         .c001CardStyle(cornerRadius: 28)
@@ -633,6 +633,7 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
     private var panStartPhase: CGFloat = 0
     private var displayLink: CADisplayLink?
     private var lastDisplayTimestamp: CFTimeInterval = 0
+    private var overviewTapRecognizer: UITapGestureRecognizer?
 
     override func loadView() {
         let root = UIView()
@@ -648,19 +649,25 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
         view.addSubview(stageView)
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.delaysTouchesBegan = false
         pan.delegate = self
         view.addGestureRecognizer(pan)
 
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.36
         longPress.allowableMovement = 20
+        longPress.delaysTouchesBegan = false
+        longPress.cancelsTouchesInView = false
         longPress.delegate = self
         view.addGestureRecognizer(longPress)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.isEnabled = isOverviewMode
         tap.delegate = self
         view.addGestureRecognizer(tap)
+        overviewTapRecognizer = tap
     }
 
     override func viewDidLayoutSubviews() {
@@ -690,6 +697,7 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
         self.cardBuilder = newBuilder
         self.isDragging = newDragging
 
+        overviewTapRecognizer?.isEnabled = newOverview
         if self.isOverviewMode != newOverview {
             self.isOverviewMode = newOverview
             UIView.animate(
@@ -789,27 +797,30 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
     }
 
     private func applyCoverFlowTransforms(phase: CGFloat) {
-        let edgeClearance = isOverviewMode ? max(150, cardSize.width * 0.44) : max(195, cardSize.width * 0.58)
-        let stackStep = isOverviewMode ? max(92, cardSize.width * 0.28) : max(112, cardSize.width * 0.34)
+        let edgeClearance = isOverviewMode ? max(160, cardSize.width * 0.46) : max(225, cardSize.width * 0.68)
+        let stackStep = isOverviewMode ? max(96, cardSize.width * 0.29) : max(120, cardSize.width * 0.36)
+        let spreadAmplitude = cardSize.width * (isOverviewMode ? 0.08 : 0.16)
         for (_, mounted) in mountedByID {
             let t = CGFloat(mounted.index) - phase
             let absT = abs(t)
-            let isFront = absT < 0.35
+            let isFront = absT < 0.25
 
             let sign: CGFloat = t >= 0 ? 1 : -1
-            let x: CGFloat = absT <= 1.0
+            let transitionSpread = CGFloat(sin(min(1.0, Double(absT)) * .pi)) * spreadAmplitude
+            let baseX: CGFloat = absT <= 1.0
                 ? (t * edgeClearance)
                 : (sign * (edgeClearance + (absT - 1.0) * stackStep))
+            let x = baseX + sign * transitionSpread
             let y = absT * 5.0
-            let zTranslate = -min(2.5, absT) * 95.0
-            let scale = max(0.78, 1.0 - min(1.5, absT) * 0.14)
-            let tiltRad = max(-56.0, min(56.0, Double(-t) * 48.0)) * (.pi / 180.0)
+            let zTranslate = -CGFloat(pow(min(2.5, Double(absT)), 0.85)) * 140.0
+            let scale = max(0.76, 1.0 - min(1.5, absT) * 0.15)
+            let tiltRad = max(-62.0, min(62.0, Double(-t) * 54.0)) * (.pi / 180.0)
             let fadeStart = isOverviewMode ? 2.1 : 1.25
             let opacity = Float(max(0.0, 1.0 - max(0.0, Double(absT) - fadeStart) * 0.85))
             let zPos = CGFloat(100.0 - Double(absT) * 20.0)
 
             var transform = CATransform3DIdentity
-            transform.m34 = -1.0 / 680.0
+            transform.m34 = -1.0 / 560.0
             transform = CATransform3DTranslate(transform, x, y, zTranslate)
             transform = CATransform3DRotate(transform, CGFloat(tiltRad), 0, 1, 0)
             transform = CATransform3DScale(transform, scale, scale, 1)

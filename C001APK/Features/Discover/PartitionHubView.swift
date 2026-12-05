@@ -224,6 +224,7 @@ public struct PartitionHubView: View {
                 }
             }
         }
+        .scrollDisabled(draggingWidgetID != nil || resizingWidgetID != nil)
         .scrollEdgeEffectStyle(.soft, for: .top)
         .c001PageBackground()
         .navigationTitle("分区")
@@ -343,68 +344,63 @@ public struct PartitionHubView: View {
                         value: frame
                     )
                     .animation(.spring(response: 0.25, dampingFraction: 0.82), value: isDragging)
-                    .gesture(
-                        isEditing
-                        ? LongPressGesture(minimumDuration: 0.14)
-                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.gridSpaceName)))
-                            .onChanged { value in
-                                guard resizingWidgetID == nil else { return }
-                                switch value {
-                                case .first(true):
-                                    break
-                                case let .second(true, dragValue):
-                                    var noAnim = Transaction()
-                                    noAnim.animation = nil
-                                    withTransaction(noAnim) {
-                                        if draggingWidgetID != item.id {
-                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                            draggingWidgetID = item.id
-                                            dragOriginFrame = frame
-                                        }
-                                        if let dragValue {
-                                            dragTranslation = dragValue.translation
-                                        }
-                                    }
-
-                                    guard let dragValue else { return }
-                                    let origin = dragOriginFrame ?? frame
-                                    let draggedCenter = CGPoint(
-                                        x: origin.midX + dragValue.translation.width,
-                                        y: origin.midY + dragValue.translation.height
-                                    )
-                                    let now = Date()
-                                    guard now.timeIntervalSince(lastSwapTime) >= 0.14 else { return }
-                                    if let targetID = Self.nearestSwapTarget(
-                                        draggedID: item.id,
-                                        draggedCenter: draggedCenter,
-                                        frames: layout.frames,
-                                        unitSize: layout.unitSize
-                                    ),
-                                       let fromIdx = placedWidgets.firstIndex(where: { $0.id == item.id }),
-                                       let toIdx = placedWidgets.firstIndex(where: { $0.id == targetID }),
-                                       fromIdx != toIdx {
-                                        lastSwapTime = now
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                                            let moved = placedWidgets.remove(at: fromIdx)
-                                            placedWidgets.insert(moved, at: toIdx)
-                                        }
-                                    }
-                                default:
-                                    break
-                                }
-                            }
-                            .onEnded { _ in
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                                    draggingWidgetID = nil
-                                    dragOriginFrame = nil
-                                    dragTranslation = .zero
-                                }
-                                persistWidgets(placedWidgets)
-                            }
-                        : nil
-                    )
                 }
+            }
+
+            if isEditing && resizingWidgetID == nil {
+                PartitionGridLongPressOverlay(
+                    frames: layout.frames,
+                    onBegan: { id, origin in
+                        var noAnim = Transaction()
+                        noAnim.animation = nil
+                        withTransaction(noAnim) {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            draggingWidgetID = id
+                            dragOriginFrame = origin
+                            dragTranslation = .zero
+                        }
+                    },
+                    onChanged: { id, translation in
+                        var noAnim = Transaction()
+                        noAnim.animation = nil
+                        withTransaction(noAnim) {
+                            dragTranslation = translation
+                        }
+                        guard let origin = dragOriginFrame else { return }
+                        let draggedCenter = CGPoint(
+                            x: origin.midX + translation.width,
+                            y: origin.midY + translation.height
+                        )
+                        let now = Date()
+                        guard now.timeIntervalSince(lastSwapTime) >= 0.14 else { return }
+                        if let targetID = Self.nearestSwapTarget(
+                            draggedID: id,
+                            draggedCenter: draggedCenter,
+                            frames: layout.frames,
+                            unitSize: layout.unitSize
+                        ),
+                           let fromIdx = placedWidgets.firstIndex(where: { $0.id == id }),
+                           let toIdx = placedWidgets.firstIndex(where: { $0.id == targetID }),
+                           fromIdx != toIdx {
+                            lastSwapTime = now
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                                let moved = placedWidgets.remove(at: fromIdx)
+                                placedWidgets.insert(moved, at: toIdx)
+                            }
+                        }
+                    },
+                    onEnded: {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            draggingWidgetID = nil
+                            dragOriginFrame = nil
+                            dragTranslation = .zero
+                        }
+                        persistWidgets(placedWidgets)
+                    }
+                )
+                .frame(maxWidth: .infinity, minHeight: layout.totalHeight, maxHeight: layout.totalHeight)
+                .zIndex(50)
             }
         }
         .coordinateSpace(name: Self.gridSpaceName)
@@ -473,8 +469,8 @@ public struct PartitionHubView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if isEditing && !isDragging {
-                ControlCenterResizeGrip(isCircular: displayMode == .s1x1 || displayMode == .s2x1)
-                    .padding(displayMode == .s1x1 ? 4 : 8)
+                ControlCenterResizeGrip(cornerRadius: cornerRadius)
+                    .offset(x: 4, y: 4)
                     .contentShape(Rectangle().inset(by: -12))
                     .gesture(
                         DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.gridSpaceName))
@@ -739,31 +735,121 @@ public struct PartitionHubView: View {
 }
 
 private struct ControlCenterResizeGrip: View {
-    let isCircular: Bool
+    let cornerRadius: CGFloat
 
     var body: some View {
+        let side = cornerRadius + 10
         Path { path in
-            if isCircular {
-                path.addArc(
-                    center: CGPoint(x: 0, y: 0),
-                    radius: 14,
-                    startAngle: .degrees(20),
-                    endAngle: .degrees(70),
-                    clockwise: false
-                )
-            } else {
-                path.addArc(
-                    center: CGPoint(x: 4, y: 4),
-                    radius: 12,
-                    startAngle: .degrees(5),
-                    endAngle: .degrees(85),
-                    clockwise: false
-                )
+            path.addArc(
+                center: CGPoint(x: 6, y: 6),
+                radius: cornerRadius + 3.5,
+                startAngle: .degrees(12),
+                endAngle: .degrees(78),
+                clockwise: false
+            )
+        }
+        .stroke(style: StrokeStyle(lineWidth: 4, lineCap: .round))
+        .foregroundStyle(.primary.opacity(0.88))
+        .frame(width: side, height: side)
+    }
+}
+
+private struct PartitionGridLongPressOverlay: UIViewRepresentable {
+    let frames: [String: CGRect]
+    let onBegan: @MainActor (String, CGRect) -> Void
+    let onChanged: @MainActor (String, CGSize) -> Void
+    let onEnded: @MainActor () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> PassthroughGridTouchView {
+        let view = PassthroughGridTouchView()
+        view.backgroundColor = .clear
+        view.coordinator = context.coordinator
+        let lp = UILongPressGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleLongPress(_:))
+        )
+        lp.minimumPressDuration = 0.20
+        lp.allowableMovement = 18
+        lp.delaysTouchesBegan = false
+        lp.cancelsTouchesInView = true
+        lp.delegate = context.coordinator
+        view.addGestureRecognizer(lp)
+        return view
+    }
+
+    func updateUIView(_ uiView: PassthroughGridTouchView, context: Context) {
+        context.coordinator.parent = self
+        uiView.coordinator = context.coordinator
+    }
+
+    final class PassthroughGridTouchView: UIView {
+        weak var coordinator: Coordinator?
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard let coordinator, coordinator.shouldIntercept(point: point) else {
+                return nil
+            }
+            return self
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: PartitionGridLongPressOverlay
+        private var activeID: String?
+        private var startPoint: CGPoint = .zero
+
+        init(parent: PartitionGridLongPressOverlay) {
+            self.parent = parent
+        }
+
+        func shouldIntercept(point: CGPoint) -> Bool {
+            if activeID != nil { return true }
+            guard let (_, rect) = parent.frames.first(where: { $0.value.contains(point) }) else {
+                return false
+            }
+            // Leave top-left delete button & bottom-right resize grip directly to SwiftUI
+            let inDeleteCorner = point.x < rect.minX + 36 && point.y < rect.minY + 36
+            let inResizeCorner = point.x > rect.maxX - 46 && point.y > rect.maxY - 46
+            return !inDeleteCorner && !inResizeCorner
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            activeID == nil
+        }
+
+        @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            let loc = recognizer.location(in: view)
+
+            switch recognizer.state {
+            case .began:
+                guard let (id, rect) = parent.frames.first(where: { $0.value.contains(loc) }) else {
+                    return
+                }
+                activeID = id
+                startPoint = loc
+                parent.onBegan(id, rect)
+
+            case .changed:
+                guard let id = activeID else { return }
+                let delta = CGSize(width: loc.x - startPoint.x, height: loc.y - startPoint.y)
+                parent.onChanged(id, delta)
+
+            case .ended, .cancelled, .failed:
+                if activeID != nil {
+                    activeID = nil
+                    parent.onEnded()
+                }
+
+            default:
+                break
             }
         }
-        .stroke(style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-        .foregroundStyle(.primary.opacity(0.85))
-        .frame(width: 20, height: 20)
     }
 }
 

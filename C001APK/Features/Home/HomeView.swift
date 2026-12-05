@@ -1095,7 +1095,7 @@ private struct HomeToolbarCategoryStrip: View {
                 }
                 .padding(.horizontal, 4)
             }
-            .frame(maxWidth: 220, minHeight: 44, maxHeight: 44)
+            .frame(minWidth: 160, idealWidth: 280, maxWidth: .infinity, minHeight: 44, maxHeight: 44)
             .clipShape(Capsule())
             .contentShape(Capsule())
             .glassEffect(.regular.interactive(), in: .capsule)

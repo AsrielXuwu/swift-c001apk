@@ -164,32 +164,45 @@ public struct InAppWebView: View {
                     Section("页面显示与网站设置") {
                         Menu {
                             ForEach([0.85, 1.0, 1.15, 1.3], id: \.self) { scale in
+                                let isSelected = abs(pageZoomScale - scale) < 0.01
                                 Button {
                                     pageZoomScale = scale
                                 } label: {
-                                    HStack {
-                                        Text("\(Int(round(scale * 100)))%")
-                                        if abs(pageZoomScale - scale) < 0.01 {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
+                                    Text("\(Int(round(scale * 100)))%")
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
                                 }
+                                .tint(isSelected ? Color.accentColor : nil)
                             }
                         } label: {
+                            let isCustomZoom = abs(pageZoomScale - 1.0) > 0.01
                             Label("页面缩放 (\(Int(round(pageZoomScale * 100)))%)", systemImage: "textformat.size")
+                                .foregroundStyle(isCustomZoom ? Color.accentColor : Color.primary)
                         }
+                        .tint(abs(pageZoomScale - 1.0) > 0.01 ? Color.accentColor : nil)
 
-                        Toggle(isOn: $darkWebMode) {
+                        Button {
+                            darkWebMode.toggle()
+                        } label: {
                             Label("深色网页模式", systemImage: "moon.stars")
+                                .foregroundStyle(darkWebMode ? Color.accentColor : Color.primary)
                         }
+                        .tint(darkWebMode ? Color.accentColor : nil)
 
-                        Toggle(isOn: $useDesktopMode) {
+                        Button {
+                            useDesktopMode.toggle()
+                        } label: {
                             Label("请求桌面版网站", systemImage: "desktopcomputer")
+                                .foregroundStyle(useDesktopMode ? Color.accentColor : Color.primary)
                         }
+                        .tint(useDesktopMode ? Color.accentColor : nil)
 
-                        Toggle(isOn: $autoThemeColorEnabled) {
+                        Button {
+                            autoThemeColorEnabled.toggle()
+                        } label: {
                             Label("顶栏自动取色", systemImage: "paintpalette")
+                                .foregroundStyle(autoThemeColorEnabled ? Color.accentColor : Color.primary)
                         }
+                        .tint(autoThemeColorEnabled ? Color.accentColor : nil)
                     }
 
                     Section {
@@ -222,7 +235,7 @@ public struct InAppWebView: View {
                         }
                     }
                 } label: {
-                    Label("页面设置", systemImage: "ellipsis.circle")
+                    Label("页面设置", systemImage: "ellipsis")
                 }
                 .accessibilityLabel("页面设置")
             }
