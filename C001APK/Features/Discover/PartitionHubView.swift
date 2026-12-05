@@ -97,7 +97,7 @@ public struct PartitionHubView: View {
     @State private var liveResizeSize: CGSize?
     @State private var lastResizeSnapTime: Date = .distantPast
 
-    @State private var gridWidth: CGFloat = max(260, UIScreen.main.bounds.width - 44)
+    @State private var gridWidth: CGFloat = 0
     @State private var isGridReady = false
 
     private static let storageKey = "c001apk.partitionWidgets.v2"
@@ -309,6 +309,7 @@ public struct PartitionHubView: View {
         )
 
         ZStack(alignment: .topLeading) {
+            if gridWidth > 0 {
             ForEach(placed) { item in
                 if let def = catalogByID[item.id], let frame = layout.frames[item.id] {
                     let isDragging = (draggingWidgetID == item.id)
@@ -350,7 +351,8 @@ public struct PartitionHubView: View {
                 }
             }
 
-            if isEditing && resizingWidgetID == nil {
+            }
+            if gridWidth > 0 && isEditing && resizingWidgetID == nil {
                 PartitionGridLongPressOverlay(
                     isEditing: isEditing,
                     frames: layout.frames,
@@ -500,12 +502,14 @@ public struct PartitionHubView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if isEditing && !isDragging {
-                ControlCenterResizeGrip(cornerRadius: cornerRadius)
-                    .offset(x: 6, y: 6)
+                let cardEdgeInset = 0.2929 * cornerRadius
+                let gripMidpointFromBoxCorner: CGFloat = 14.44
+                let gripOffset = gripMidpointFromBoxCorner - cardEdgeInset
+                ControlCenterResizeGrip()
+                    .offset(x: gripOffset, y: gripOffset)
                     .contentShape(
                         Path { p in
-                            let s = cornerRadius + 12
-                            p.addRect(CGRect(x: max(0, s - 32), y: max(0, s - 32), width: 32, height: 32))
+                            p.addRect(CGRect(x: 6, y: 6, width: 30, height: 30))
                         }
                     )
                     .gesture(
@@ -771,13 +775,11 @@ public struct PartitionHubView: View {
 }
 
 private struct ControlCenterResizeArcShape: Shape {
-    let cornerRadius: CGFloat
-
     func path(in rect: CGRect) -> Path {
         var arc = Path()
         arc.addArc(
             center: CGPoint(x: rect.minX + 6, y: rect.minY + 6),
-            radius: max(10, cornerRadius),
+            radius: 22,
             startAngle: .degrees(14),
             endAngle: .degrees(76),
             clockwise: false
@@ -787,15 +789,12 @@ private struct ControlCenterResizeArcShape: Shape {
 }
 
 private struct ControlCenterResizeGrip: View {
-    let cornerRadius: CGFloat
-
     var body: some View {
-        let shape = ControlCenterResizeArcShape(cornerRadius: cornerRadius)
-        let side = cornerRadius + 12
+        let shape = ControlCenterResizeArcShape()
         shape
             .fill(Color.primary.opacity(0.30))
             .glassEffect(.regular.interactive(), in: shape)
-            .frame(width: side, height: side)
+            .frame(width: 36, height: 36)
     }
 }
 
