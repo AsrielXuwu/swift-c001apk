@@ -1079,7 +1079,7 @@ private struct HomeToolbarCategoryStrip: View {
                                 .lineLimit(1)
                                 .fixedSize()
                                 .padding(.horizontal, 10)
-                                .frame(height: 28)
+                                .frame(height: 36)
                                 .background {
                                     if isSelected {
                                         Capsule()
@@ -1095,7 +1095,7 @@ private struct HomeToolbarCategoryStrip: View {
                 }
                 .padding(.horizontal, 4)
             }
-            .frame(maxWidth: 224, minHeight: 36, maxHeight: 36)
+            .frame(maxWidth: 220, minHeight: 44, maxHeight: 44)
             .clipShape(Capsule())
             .contentShape(Capsule())
             .glassEffect(.regular.interactive(), in: .capsule)
