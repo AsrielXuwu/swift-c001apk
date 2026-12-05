@@ -3778,52 +3778,7 @@ public struct PageFeedView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rows.isEmpty && !configVariants.isEmpty {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: 10)
-                        LazyVStack(spacing: 10) {
-                            ForEach(Array(configVariants.enumerated()), id: \.offset) { _, variant in
-                                Button {
-                                    if configVariants.count >= 2 {
-                                        showConfigCompareSheet = true
-                                    } else if !configProductID.isEmpty {
-                                        appState.push(.product(id: configProductID, initialTitle: title, transitionID: nil))
-                                    }
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(variant.title)
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(.primary)
-                                            let subtitleText = [variant.ram.isEmpty ? nil : variant.ram, variant.rom.isEmpty ? nil : variant.rom, variant.keywords.isEmpty ? nil : variant.keywords]
-                                                .compactMap { $0 }
-                                                .joined(separator: " · ")
-                                            if !subtitleText.isEmpty {
-                                                Text(subtitleText)
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(2)
-                                            }
-                                        }
-                                        Spacer()
-                                        if !variant.price.isEmpty {
-                                            Text(variant.price)
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(Color.accentColor)
-                                        }
-                                    }
-                                    .padding(14)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .c001CardStyle(cornerRadius: 20)
-                                    .padding(.horizontal, 12)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.bottom, 16)
-                    }
-                }
-                .scrollEdgeEffectStyle(.soft, for: .top)
+                configVariantsScrollView()
             } else if rows.isEmpty {
                 ContentUnavailableView("暂无内容", systemImage: "tray")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3867,6 +3822,54 @@ public struct PageFeedView: View {
                   !failedTabs.contains(tabID) else { return }
             await loadSubTab(tabID: tabID, url: tabURL, force: false)
         }
+    }
+
+    @ViewBuilder
+    private func configVariantsScrollView() -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 10)
+                LazyVStack(spacing: 10) {
+                    ForEach(Array(configVariants.enumerated()), id: \.offset) { _, variant in
+                        Button {
+                            if configVariants.count >= 2 {
+                                showConfigCompareSheet = true
+                            } else if !configProductID.isEmpty {
+                                appState.push(.product(id: configProductID, initialTitle: title, transitionID: nil))
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(variant.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    let subtitleText = variant.description.isEmpty ? variant.keywords : variant.description
+                                    if !subtitleText.isEmpty {
+                                        Text(subtitleText)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                Spacer()
+                                if !variant.priceText.isEmpty {
+                                    Text(variant.priceText)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .c001CardStyle(cornerRadius: 20)
+                            .padding(.horizontal, 12)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.bottom, 16)
+            }
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
     }
 
     private func applySortExtraction(_ rawRows: [HomeFeedRow], for tabID: String) -> [HomeFeedRow] {
