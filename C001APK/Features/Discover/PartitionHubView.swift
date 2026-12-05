@@ -791,10 +791,9 @@ private struct ControlCenterResizeArcShape: Shape {
 private struct ControlCenterResizeGrip: View {
     var body: some View {
         let shape = ControlCenterResizeArcShape()
-        shape
-            .fill(Color.primary.opacity(0.30))
-            .glassEffect(.regular.interactive(), in: shape)
+        Color.clear
             .frame(width: 36, height: 36)
+            .glassEffect(.regular.interactive(), in: shape)
     }
 }
 
