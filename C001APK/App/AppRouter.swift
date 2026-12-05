@@ -147,7 +147,7 @@ public extension View {
     }
 
     func c001NativeTopBar() -> some View {
-        self.scrollEdgeEffectStyle(.automatic, for: .top)
+        self.scrollEdgeEffectStyle(.soft, for: .top)
     }
 }
 

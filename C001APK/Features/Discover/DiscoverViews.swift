@@ -518,7 +518,7 @@ public struct TopicDetailView: View {
                     .allowsHitTesting(false)
             }
         }
-        .scrollEdgeEffectStyle(.automatic, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             geo.contentOffset.y + geo.contentInsets.top
         } action: { _, newOffset in
@@ -1147,7 +1147,7 @@ public struct ProductDetailView: View {
                     .allowsHitTesting(false)
             }
         }
-        .scrollEdgeEffectStyle(.automatic, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             geo.contentOffset.y + geo.contentInsets.top
         } action: { _, newOffset in
@@ -1690,8 +1690,9 @@ public struct AppDetailView: View {
     public var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                Color.clear.frame(height: 0).id("app-top")
-                LazyVStack(alignment: .leading, spacing: 10) {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 0).id("app-top")
+                    LazyVStack(alignment: .leading, spacing: 10) {
                     if let app {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack(spacing: 12) {
@@ -1802,7 +1803,9 @@ public struct AppDetailView: View {
                         }
                     }
                 }
-                .padding(.vertical, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                }
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top
@@ -2045,8 +2048,9 @@ public struct DyhDetailView: View {
     public var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                Color.clear.frame(height: 0).id("dyh-top")
-                LazyVStack(alignment: .leading, spacing: 10) {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 0).id("dyh-top")
+                    LazyVStack(alignment: .leading, spacing: 10) {
                     if let dyh {
                         HStack(spacing: 12) {
                             RemoteImageView(url: dyh.logo, maxPixelSize: 180)
@@ -2098,7 +2102,9 @@ public struct DyhDetailView: View {
                         }
                     }
                 }
-                .padding(.vertical, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                }
             }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top
@@ -2621,7 +2627,7 @@ public struct CollectionDetailView: View {
                                         .allowsHitTesting(false)
                                 }
                             }
-                            .scrollEdgeEffectStyle(.automatic, for: .top)
+                            .scrollEdgeEffectStyle(.soft, for: .top)
                             .onScrollGeometryChange(for: CGFloat.self) { geo in
                                 geo.contentOffset.y + geo.contentInsets.top
                             } action: { _, newOffset in
@@ -3769,7 +3775,7 @@ public struct PageFeedView: View {
                         await loadSubTab(tabID: tabID, url: tabURL, force: true)
                     }
                 }
-                .scrollEdgeEffectStyle(.automatic, for: .top)
+                .scrollEdgeEffectStyle(.soft, for: .top)
             }
         }
         .task(id: "\(tabID)-\(isCurrentTab)-\(didResolveInitialLayout)") {
@@ -4628,14 +4634,14 @@ public struct ProductCategoryBrowserView: View {
                             .padding(.top, 120)
                     }
                     .scrollDismissesKeyboard(.immediately)
-                    .scrollEdgeEffectStyle(.automatic, for: .top)
+                    .scrollEdgeEffectStyle(.soft, for: .top)
                 } else if groups.isEmpty {
                     ScrollView {
                         ContentUnavailableView("暂无数码分类数据", systemImage: "cpu")
                             .padding(.top, 80)
                     }
                     .scrollDismissesKeyboard(.immediately)
-                    .scrollEdgeEffectStyle(.automatic, for: .top)
+                    .scrollEdgeEffectStyle(.soft, for: .top)
                 } else if isSearching {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
@@ -4661,7 +4667,7 @@ public struct ProductCategoryBrowserView: View {
                         )
                     }
                     .scrollDismissesKeyboard(.immediately)
-                    .scrollEdgeEffectStyle(.automatic, for: .top)
+                    .scrollEdgeEffectStyle(.soft, for: .top)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 0) {
@@ -4691,7 +4697,7 @@ public struct ProductCategoryBrowserView: View {
                                     )
                                 }
                                 .scrollDismissesKeyboard(.immediately)
-                                .scrollEdgeEffectStyle(.automatic, for: .top)
+                                .scrollEdgeEffectStyle(.soft, for: .top)
                                 .containerRelativeFrame(.horizontal)
                                 .frame(maxHeight: .infinity)
                                 .id(grp.id)

@@ -198,7 +198,7 @@ public struct FollowSegmentPageView: View {
             .refreshable {
                 await viewModel.loadInitial(segment: seg, appState: appState, force: true)
             }
-            .scrollEdgeEffectStyle(.automatic, for: .top)
+            .scrollEdgeEffectStyle(.soft, for: .top)
         }
     }
 

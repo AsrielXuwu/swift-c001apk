@@ -227,7 +227,7 @@ public struct PartitionHubView: View {
             }
         }
         .scrollDisabled(draggingWidgetID != nil || resizingWidgetID != nil)
-        .scrollEdgeEffectStyle(.automatic, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .c001PageBackground()
         .navigationTitle("分区")
         .navigationBarTitleDisplayMode(.inline)

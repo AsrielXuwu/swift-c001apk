@@ -12,8 +12,6 @@ public struct SwipeDeckView: View {
     @State private var dragProgress: CGFloat = 0
     @State private var isHorizontalDragging = false
     @State private var canDragCardFromStart = false
-    @State private var isOverviewMode = false
-    @State private var overviewFeedbackTick = 0
     @State private var lastDragEndedAt: Date = .distantPast
     @State private var shareFileURL: URL?
 
@@ -64,8 +62,6 @@ public struct SwipeDeckView: View {
                     CoverFlowDeckContainer(
                         cards: viewModel.cards,
                         currentIndex: viewModel.currentIndex,
-                        isOverviewMode: isOverviewMode,
-                        isDragging: isHorizontalDragging,
                         cardSize: CGSize(width: cardWidth, height: cardHeight),
                         mediaHitZone: mediaHitZone,
                         onDragStateChanged: { dragging in
@@ -74,18 +70,6 @@ public struct SwipeDeckView: View {
                             }
                             if dragging {
                                 lastDragEndedAt = Date()
-                            }
-                        },
-                        onToggleOverview: {
-                            withAnimation(.snappy(duration: 0.24)) {
-                                isOverviewMode.toggle()
-                            }
-                        },
-                        onExitOverview: {
-                            if isOverviewMode {
-                                withAnimation(.snappy(duration: 0.24)) {
-                                    isOverviewMode = false
-                                }
                             }
                         },
                         onCommitIndex: { targetIndex in
@@ -185,7 +169,6 @@ public struct SwipeDeckView: View {
     }
 
     private func reloadDeck(force: Bool) async {
-        isOverviewMode = false
         isHorizontalDragging = false
         await viewModel.reload(appState: appState, force: force)
     }
@@ -307,7 +290,7 @@ private struct SwipeFeedCardItemView: View {
             }
             .frame(height: mediaHeight)
 
-            // Bottom area: dedicated non-overlapping hit targets so buttons NEVER get stolen by onOpenFeed
+            // Bottom area: Concise feed metadata + drag-friendly area
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Button {
@@ -340,14 +323,10 @@ private struct SwipeFeedCardItemView: View {
                                 .lineLimit(1)
                             }
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
 
-                    Color.clear
-                        .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: onOpenFeed)
+                    Spacer(minLength: 4)
 
                     if let firstTag = feed.relationEntities.first {
                         Button {
@@ -364,9 +343,8 @@ private struct SwipeFeedCardItemView: View {
                                 .background(Color.accentColor.opacity(0.12), in: Capsule())
                                 .foregroundStyle(Color.accentColor)
                                 .lineLimit(1)
-                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
                     }
                 }
 
@@ -398,10 +376,7 @@ private struct SwipeFeedCardItemView: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpenFeed)
 
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onOpenFeed)
+                Spacer(minLength: 0)
 
                 HStack(spacing: 8) {
                     Button(action: onToggleLike) {
@@ -418,9 +393,8 @@ private struct SwipeFeedCardItemView: View {
                             feed.isLiked ? Color.accentColor.opacity(0.14) : Color(.tertiarySystemFill),
                             in: Capsule()
                         )
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
 
                     Button(action: onOpenComments) {
                         HStack(spacing: 4) {
@@ -433,9 +407,8 @@ private struct SwipeFeedCardItemView: View {
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
                         .background(Color(.tertiarySystemFill), in: Capsule())
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
 
                     let isBookmarked = appState.historyAndFav.isFavoritedAnywhere(feed)
                     Button {
@@ -449,14 +422,10 @@ private struct SwipeFeedCardItemView: View {
                                 isBookmarked ? Color.orange.opacity(0.14) : Color(.tertiarySystemFill),
                                 in: Circle()
                             )
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
 
-                    Color.clear
-                        .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: onOpenFeed)
+                    Spacer(minLength: 0)
                 }
             }
             .padding(.horizontal, 14)
@@ -581,13 +550,9 @@ private struct SwipeFeedCardItemView: View {
 private struct CoverFlowDeckContainer<CardContent: View>: UIViewControllerRepresentable {
     let cards: [SwipeFeedCard]
     let currentIndex: Int
-    let isOverviewMode: Bool
-    let isDragging: Bool
     let cardSize: CGSize
     let mediaHitZone: CGRect
     let onDragStateChanged: @MainActor (Bool) -> Void
-    let onToggleOverview: @MainActor () -> Void
-    let onExitOverview: @MainActor () -> Void
     let onCommitIndex: @MainActor (Int) -> Void
     let cardBuilder: (SwipeFeedCard, SwipeCardFrontState) -> CardContent
 
@@ -601,8 +566,6 @@ private struct CoverFlowDeckContainer<CardContent: View>: UIViewControllerRepres
         vc.sync(
             cards: cards,
             currentIndex: currentIndex,
-            isOverviewMode: isOverviewMode,
-            isDragging: isDragging,
             cardSize: cardSize,
             mediaHitZone: mediaHitZone,
             cardBuilder: cardBuilder
@@ -616,8 +579,6 @@ private struct CoverFlowDeckContainer<CardContent: View>: UIViewControllerRepres
         uiViewController.sync(
             cards: cards,
             currentIndex: currentIndex,
-            isOverviewMode: isOverviewMode,
-            isDragging: isDragging,
             cardSize: cardSize,
             mediaHitZone: mediaHitZone,
             cardBuilder: cardBuilder
@@ -647,8 +608,7 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
     private var currentPhase: CGFloat = 0
     private var targetPhase: CGFloat = 0
     private var phaseVelocity: CGFloat = 0
-    private var isOverviewMode = false
-    private var isDragging = false
+    private var isPanning = false
     private var cardSize: CGSize = CGSize(width: 320, height: 500)
     private var mediaHitZone: CGRect = .zero
     private var cardBuilder: ((SwipeFeedCard, SwipeCardFrontState) -> CardContent)?
@@ -657,7 +617,6 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
     private var panStartPhase: CGFloat = 0
     private var displayLink: CADisplayLink?
     private var lastDisplayTimestamp: CFTimeInterval = 0
-    private var overviewTapRecognizer: UITapGestureRecognizer?
 
     override func loadView() {
         let root = UIView()
@@ -674,24 +633,9 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.delaysTouchesBegan = false
+        pan.cancelsTouchesInView = true
         pan.delegate = self
         view.addGestureRecognizer(pan)
-
-        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        longPress.minimumPressDuration = 0.36
-        longPress.allowableMovement = 20
-        longPress.delaysTouchesBegan = false
-        longPress.cancelsTouchesInView = false
-        longPress.delegate = self
-        view.addGestureRecognizer(longPress)
-
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-        tap.cancelsTouchesInView = false
-        tap.delaysTouchesBegan = false
-        tap.isEnabled = isOverviewMode
-        tap.delegate = self
-        view.addGestureRecognizer(tap)
-        overviewTapRecognizer = tap
     }
 
     override func viewDidLayoutSubviews() {
@@ -705,8 +649,6 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
     func sync(
         cards newCards: [SwipeFeedCard],
         currentIndex newIndex: Int,
-        isOverviewMode newOverview: Bool,
-        isDragging newDragging: Bool,
         cardSize newCardSize: CGSize,
         mediaHitZone newMediaHitZone: CGRect,
         cardBuilder newBuilder: @escaping (SwipeFeedCard, SwipeCardFrontState) -> CardContent
@@ -719,35 +661,19 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
         self.cardSize = newCardSize
         self.mediaHitZone = newMediaHitZone
         self.cardBuilder = newBuilder
-        self.isDragging = newDragging
-
-        overviewTapRecognizer?.isEnabled = newOverview
-        if self.isOverviewMode != newOverview {
-            self.isOverviewMode = newOverview
-            UIView.animate(
-                withDuration: 0.28,
-                delay: 0,
-                usingSpringWithDamping: 0.86,
-                initialSpringVelocity: 0.3,
-                options: [.allowUserInteraction, .beginFromCurrentState]
-            ) {
-                let s: CGFloat = newOverview ? 0.76 : 1.0
-                self.stageView.transform = CGAffineTransform(scaleX: s, y: s)
-            }
-        }
 
         if isReset {
             stopSpring()
             committedIndex = max(0, min(newCards.count - 1, newIndex))
             currentPhase = CGFloat(committedIndex)
             targetPhase = currentPhase
-        } else if newIndex != committedIndex && displayLink == nil && !isDragging {
+        } else if newIndex != committedIndex && displayLink == nil && !isPanning {
             committedIndex = max(0, min(newCards.count - 1, newIndex))
             animateSpring(to: CGFloat(committedIndex), velocity: 0)
         }
 
-        reconcileMountedCards(centerIndex: Int(round(currentPhase)), pruneOutOfWindow: !isDragging && displayLink == nil)
-        refreshMountedCardsContent(isDraggingNow: isDragging)
+        reconcileMountedCards(centerIndex: Int(round(currentPhase)), pruneOutOfWindow: !isPanning && displayLink == nil)
+        refreshMountedCardsContent()
         layoutMountedCardFrames()
         applyCoverFlowTransforms(phase: currentPhase)
     }
@@ -758,7 +684,7 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
             mountedByID.removeAll()
             return
         }
-        let radius = isOverviewMode ? 3 : 2
+        let radius = 2
         let low = max(0, centerIndex - radius)
         let high = min(cards.count - 1, centerIndex + radius)
 
@@ -770,7 +696,7 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
                 existing.index = idx
                 mountedByID[card.id] = existing
             } else {
-                let isFront = (idx == committedIndex) && !isDragging && !isOverviewMode
+                let isFront = (idx == committedIndex) && !isPanning && displayLink == nil
                 let frontState = SwipeCardFrontState(isFront: isFront)
                 let hc = UIHostingController(rootView: cardBuilder(card, frontState))
                 hc.view.backgroundColor = .clear
@@ -800,10 +726,11 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
         host.removeFromParent()
     }
 
-    private func refreshMountedCardsContent(isDraggingNow: Bool) {
+    private func refreshMountedCardsContent() {
         let frontIdx = Int(round(currentPhase))
+        let canShowFront = !isPanning && displayLink == nil
         for (_, mounted) in mountedByID {
-            let isFront = (mounted.index == frontIdx) && !isDraggingNow && !isOverviewMode && displayLink == nil
+            let isFront = (mounted.index == frontIdx) && canShowFront
             if mounted.frontState.isFront != isFront {
                 mounted.frontState.isFront = isFront
             }
@@ -826,9 +753,9 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
     }
 
     private func applyCoverFlowTransforms(phase: CGFloat) {
-        let edgeClearance = isOverviewMode ? max(160, cardSize.width * 0.46) : max(225, cardSize.width * 0.68)
-        let stackStep = isOverviewMode ? max(96, cardSize.width * 0.29) : max(120, cardSize.width * 0.36)
-        let spreadAmplitude = cardSize.width * (isOverviewMode ? 0.08 : 0.16)
+        let edgeClearance = max(225, cardSize.width * 0.68)
+        let stackStep = max(120, cardSize.width * 0.36)
+        let spreadAmplitude = cardSize.width * 0.16
         for (_, mounted) in mountedByID {
             let t = CGFloat(mounted.index) - phase
             let absT = abs(t)
@@ -844,8 +771,7 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
             let zTranslate = -CGFloat(pow(min(2.5, Double(absT)), 0.85)) * 140.0
             let scale = max(0.76, 1.0 - min(1.5, absT) * 0.15)
             let tiltRad = max(-62.0, min(62.0, Double(-t) * 54.0)) * (.pi / 180.0)
-            let fadeStart = isOverviewMode ? 2.1 : 1.25
-            let opacity = Float(max(0.0, 1.0 - max(0.0, Double(absT) - fadeStart) * 0.85))
+            let opacity = Float(max(0.0, 1.0 - max(0.0, Double(absT) - 1.25) * 0.85))
             let zPos = CGFloat(100.0 - Double(absT) * 20.0)
 
             var transform = CATransform3DIdentity
@@ -870,54 +796,35 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
     // MARK: - Gestures
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if let pan = gestureRecognizer as? UIPanGestureRecognizer {
-            guard !cards.isEmpty else { return false }
-            let vel = pan.velocity(in: view)
-            let trans = pan.translation(in: view)
-            guard abs(vel.x) > abs(vel.y) * 1.1 || abs(trans.x) > abs(trans.y) * 1.1 else {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, !cards.isEmpty else { return false }
+        let vel = pan.velocity(in: view)
+        let trans = pan.translation(in: view)
+        guard abs(vel.x) > abs(vel.y) * 1.1 || abs(trans.x) > abs(trans.y) * 1.1 else {
+            return false
+        }
+        if cards.indices.contains(committedIndex), cards[committedIndex].feed.mediaItems.count > 1 {
+            let stageLoc = pan.location(in: stageView)
+            let cardOrigin = CGPoint(x: stageView.bounds.midX - cardSize.width / 2, y: stageView.bounds.midY - cardSize.height / 2)
+            let localPoint = CGPoint(x: stageLoc.x - cardOrigin.x, y: stageLoc.y - cardOrigin.y)
+            if mediaHitZone.contains(localPoint) {
                 return false
             }
-            if !isOverviewMode, cards.indices.contains(committedIndex), cards[committedIndex].feed.mediaItems.count > 1 {
-                let stageLoc = pan.location(in: stageView)
-                let cardOrigin = CGPoint(x: stageView.bounds.midX - cardSize.width / 2, y: stageView.bounds.midY - cardSize.height / 2)
-                let localPoint = CGPoint(x: stageLoc.x - cardOrigin.x, y: stageLoc.y - cardOrigin.y)
-                if mediaHitZone.contains(localPoint) {
-                    return false
-                }
-            }
-            return true
         }
         return true
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        gestureRecognizer is UITapGestureRecognizer
-    }
-
-    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        coordinator?.parent.onToggleOverview()
-    }
-
-    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-        if isOverviewMode {
-            coordinator?.parent.onExitOverview()
-        }
-    }
-
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
         guard !cards.isEmpty else { return }
-        let stride = isOverviewMode ? max(120, cardSize.width * 0.42) : max(210, cardSize.width * 0.78)
+        let stride = max(210, cardSize.width * 0.78)
         let maxIdx = CGFloat(max(0, cards.count - 1))
 
         switch recognizer.state {
         case .began:
             stopSpring()
             panStartPhase = currentPhase
-            isDragging = true
+            isPanning = true
             coordinator?.parent.onDragStateChanged(true)
-            refreshMountedCardsContent(isDraggingNow: true)
+            refreshMountedCardsContent()
 
         case .changed:
             let dx = recognizer.translation(in: view).x
@@ -932,22 +839,15 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
             applyCoverFlowTransforms(phase: nextPhase)
 
         case .ended, .cancelled:
-            isDragging = false
+            isPanning = false
             let velX = recognizer.velocity(in: view).x
             let dx = recognizer.translation(in: view).x
             let base = Int(round(panStartPhase))
             var target = base
-            if isOverviewMode {
-                let projectedDx = dx + velX * 0.18
-                let jump = Int(round(-projectedDx / max(130, cardSize.width * 0.45)))
-                let effective = jump == 0 ? (dx < -30 ? 1 : (dx > 30 ? -1 : 0)) : jump
-                target = max(0, min(cards.count - 1, base + effective))
-            } else {
-                if dx < -48 || velX < -320 {
-                    target = min(cards.count - 1, base + 1)
-                } else if dx > 48 || velX > 320 {
-                    target = max(0, base - 1)
-                }
+            if dx < -48 || velX < -320 {
+                target = min(cards.count - 1, base + 1)
+            } else if dx > 48 || velX > 320 {
+                target = max(0, base - 1)
             }
             committedIndex = target
             animateSpring(to: CGFloat(target), velocity: -velX / stride)
@@ -986,16 +886,16 @@ private final class CoverFlowDeckViewController<CardContent: View>: UIViewContro
             currentPhase = targetPhase
             stopSpring()
             applyCoverFlowTransforms(phase: currentPhase)
-            refreshMountedCardsContent(isDraggingNow: false)
+            refreshMountedCardsContent()
             let targetCommitted = committedIndex
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.displayLink == nil, !self.isDragging else { return }
+                guard let self, self.displayLink == nil, !self.isPanning else { return }
                 self.reconcileMountedCards(centerIndex: targetCommitted, pruneOutOfWindow: true)
                 self.layoutMountedCardFrames()
                 self.applyCoverFlowTransforms(phase: self.currentPhase)
                 self.coordinator?.parent.onDragStateChanged(false)
                 self.coordinator?.parent.onCommitIndex(targetCommitted)
-                self.refreshMountedCardsContent(isDraggingNow: false)
+                self.refreshMountedCardsContent()
             }
         }
     }
