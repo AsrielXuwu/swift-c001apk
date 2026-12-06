@@ -60,7 +60,10 @@ public struct SearchView: View {
                         items: SearchCategory.allCases,
                         selection: viewModel.category,
                         titleProvider: { $0.label },
-                        maxWidth: 256,
+                        budget: ToolbarStripBudget(
+                            hasBackButton: false,
+                            trailingIconCount: 1
+                        ),
                         onSelect: { cat in
                             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                             withAnimation(.snappy(duration: 0.24)) {
@@ -625,7 +628,10 @@ public struct ScopedSearchView: View {
                         items: availableFilters,
                         selection: viewModel.feedFilter,
                         titleProvider: { $0.label },
-                        maxWidth: 240,
+                        budget: ToolbarStripBudget(
+                            hasBackButton: true,
+                            trailingIconCount: 1
+                        ),
                         onSelect: { filter in
                             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                             withAnimation(.snappy(duration: 0.24)) {

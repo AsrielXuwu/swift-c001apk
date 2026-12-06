@@ -112,43 +112,46 @@ public struct RootTabView: View {
 
     @ViewBuilder
     private func tabNavigationStack(for tab: RootTab, state: Bindable<AppState>) -> some View {
-        switch tab {
-        case .home:
-            NavigationStack(path: state.homeNavigationPath) {
-                HomeView()
-                    .navigationDestination(for: AppRoute.self, destination: destinationView)
-            }
-        case .partition:
-            NavigationStack(path: state.partitionNavigationPath) {
-                PartitionHubView()
-                    .c001NativeTopBar()
-                    .navigationDestination(for: AppRoute.self, destination: destinationView)
-            }
-        case .follow:
-            NavigationStack(path: state.followNavigationPath) {
-                FollowView()
-                    .c001NativeTopBar()
-                    .navigationDestination(for: AppRoute.self, destination: destinationView)
-            }
-        case .swipe:
-            NavigationStack(path: state.swipeNavigationPath) {
-                SwipeDeckView()
-                    .c001NativeTopBar()
-                    .navigationDestination(for: AppRoute.self, destination: destinationView)
-            }
-        case .profile:
-            NavigationStack(path: state.profileNavigationPath) {
-                ProfileTabView()
-                    .c001NativeTopBar()
-                    .navigationDestination(for: AppRoute.self, destination: destinationView)
-            }
-        case .search:
-            NavigationStack(path: state.searchNavigationPath) {
-                SearchView()
-                    .c001NativeTopBar()
-                    .navigationDestination(for: AppRoute.self, destination: destinationView)
+        Group {
+            switch tab {
+            case .home:
+                NavigationStack(path: state.homeNavigationPath) {
+                    HomeView()
+                        .navigationDestination(for: AppRoute.self, destination: destinationView)
+                }
+            case .partition:
+                NavigationStack(path: state.partitionNavigationPath) {
+                    PartitionHubView()
+                        .c001NativeTopBar()
+                        .navigationDestination(for: AppRoute.self, destination: destinationView)
+                }
+            case .follow:
+                NavigationStack(path: state.followNavigationPath) {
+                    FollowView(showsBackButton: false)
+                        .c001NativeTopBar()
+                        .navigationDestination(for: AppRoute.self, destination: destinationView)
+                }
+            case .swipe:
+                NavigationStack(path: state.swipeNavigationPath) {
+                    SwipeDeckView()
+                        .c001NativeTopBar()
+                        .navigationDestination(for: AppRoute.self, destination: destinationView)
+                }
+            case .profile:
+                NavigationStack(path: state.profileNavigationPath) {
+                    ProfileTabView()
+                        .c001NativeTopBar()
+                        .navigationDestination(for: AppRoute.self, destination: destinationView)
+                }
+            case .search:
+                NavigationStack(path: state.searchNavigationPath) {
+                    SearchView()
+                        .c001NativeTopBar()
+                        .navigationDestination(for: AppRoute.self, destination: destinationView)
+                }
             }
         }
+        .measureToolbarContainerWidth()
     }
 
     private var tabSelectionBinding: Binding<RootTab> {
@@ -254,7 +257,7 @@ public struct AppRouteDestinationView: View {
             PartitionHubView()
                 .c001NativeTopBar()
         case let .followFeed(transitionID):
-            FollowView()
+            FollowView(showsBackButton: true)
                 .c001NativeTopBar()
                 .applyZoomTransition(sourceID: transitionID, in: zoomNamespace)
         case let .productCategoryBrowser(initialCategory, transitionID):

@@ -2,11 +2,15 @@ import CoolapkKit
 import SwiftUI
 
 public struct FollowView: View {
+    public let showsBackButton: Bool
+
     @Environment(AppState.self) private var appState
     @State private var viewModel = FollowViewModel()
     @State private var scrolledSegment: FollowSegment? = .all
 
-    public init() {}
+    public init(showsBackButton: Bool = false) {
+        self.showsBackButton = showsBackButton
+    }
 
     public var body: some View {
         let allSegs = FollowSegment.allCases
@@ -41,7 +45,10 @@ public struct FollowView: View {
                         items: FollowSegment.allCases,
                         selection: viewModel.segment,
                         titleProvider: { $0.rawValue },
-                        maxWidth: 260,
+                        budget: ToolbarStripBudget(
+                            hasBackButton: showsBackButton,
+                            trailingIconCount: 1
+                        ),
                         onSelect: { seg in
                             withAnimation(.snappy(duration: 0.24)) {
                                 viewModel.segment = seg

@@ -42,7 +42,10 @@ public struct MessagesView: View {
                         viewModel.unreadCount(for: seg, appState: appState)
                     },
                     badgeRevision: appState.readStateRevision,
-                    maxWidth: 230,
+                    budget: ToolbarStripBudget(
+                        hasBackButton: true,
+                        trailingCustomWidth: appState.accounts.isLoggedIn ? 84 : 0
+                    ),
                     onSelect: { seg in
                         withAnimation(.snappy(duration: 0.24)) {
                             viewModel.segment = seg

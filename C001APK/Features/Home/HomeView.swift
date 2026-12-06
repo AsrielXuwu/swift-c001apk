@@ -118,7 +118,11 @@ public struct HomeView: View {
                         items: displayTabs,
                         selection: activeDisplayTab,
                         titleProvider: \.title,
-                        maxWidth: 252,
+                        budget: ToolbarStripBudget(
+                            hasBackButton: false,
+                            extraLeadingWidth: 66,
+                            trailingIconCount: 1
+                        ),
                         onSelect: { tab in
                             withAnimation(.snappy(duration: 0.24)) {
                                 pendingAlignmentTab = nil

@@ -3654,7 +3654,10 @@ public struct PageFeedView: View {
                                 items: subTabs,
                                 selection: activeTab,
                                 titleProvider: \.title,
-                                maxWidth: 236,
+                                budget: ToolbarStripBudget(
+                                    hasBackButton: true,
+                                    trailingIconCount: currentSortOptions.isEmpty ? 1 : 2
+                                ),
                                 onSelect: { item in
                                     pagerAligner.clear()
                                     withAnimation(.snappy(duration: 0.24)) {
@@ -4200,7 +4203,7 @@ public struct CoolPicView: View {
                         items: sortOptions,
                         selection: selectedChoice,
                         titleProvider: \.title,
-                        maxWidth: 260,
+                        budget: ToolbarStripBudget(hasBackButton: true),
                         onSelect: { option in
                             withAnimation(.snappy(duration: 0.24)) {
                                 sortType = option.id
@@ -4834,7 +4837,7 @@ public struct ProductCategoryBrowserView: View {
                             items: groups,
                             selection: activeGroup,
                             titleProvider: \.title,
-                            maxWidth: 260,
+                            budget: ToolbarStripBudget(hasBackButton: true),
                             onSelect: { grp in
                                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                                 withAnimation(.snappy(duration: 0.24)) {

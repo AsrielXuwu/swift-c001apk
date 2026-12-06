@@ -1549,7 +1549,7 @@ public struct UserRepliesListView: View {
                     items: ReplyBoxTab.allCases,
                     selection: activeTab,
                     titleProvider: \.rawValue,
-                    maxWidth: 260,
+                    budget: ToolbarStripBudget(hasBackButton: true),
                     onSelect: { tab in
                         withAnimation(.snappy(duration: 0.24)) {
                             activeTab = tab

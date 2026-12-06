@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import UIKit
 
 /// Unified horizontal capsule segment strip matching HomeView typography, pill sizing, and Liquid Glass chrome.
 public struct FloatingTabStrip<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
@@ -88,6 +89,75 @@ public struct FloatingTabStrip<Item: Identifiable & Hashable>: View where Item.I
 }
 
 
+private struct ToolbarContainerWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+public extension EnvironmentValues {
+    var toolbarContainerWidth: CGFloat? {
+        get { self[ToolbarContainerWidthKey.self] }
+        set { self[ToolbarContainerWidthKey.self] = newValue }
+    }
+}
+
+private struct ToolbarContainerWidthReaderModifier: ViewModifier {
+    @State private var width: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { geo in
+                geo.size.width
+            } action: { _, newWidth in
+                if newWidth > 0, abs((width ?? 0) - newWidth) > 0.5 {
+                    width = newWidth
+                }
+            }
+            .environment(\.toolbarContainerWidth, width)
+    }
+}
+
+public extension View {
+    /// Captures the enclosing container width so top-bar `ToolbarCategoryStrip`s size dynamically
+    /// without overflowing into the navigation bar's overflow menu.
+    func measureToolbarContainerWidth() -> some View {
+        modifier(ToolbarContainerWidthReaderModifier())
+    }
+}
+
+/// Declarative horizontal space budget for `ToolbarCategoryStrip` based on neighboring bar items.
+public struct ToolbarStripBudget: Sendable, Equatable {
+    public var hasBackButton: Bool
+    public var extraLeadingWidth: CGFloat
+    public var trailingIconCount: Int
+    public var trailingCustomWidth: CGFloat
+    public var iPadMaxCap: CGFloat
+
+    public init(
+        hasBackButton: Bool = false,
+        extraLeadingWidth: CGFloat = 0,
+        trailingIconCount: Int = 0,
+        trailingCustomWidth: CGFloat = 0,
+        iPadMaxCap: CGFloat = 460
+    ) {
+        self.hasBackButton = hasBackButton
+        self.extraLeadingWidth = extraLeadingWidth
+        self.trailingIconCount = trailingIconCount
+        self.trailingCustomWidth = trailingCustomWidth
+        self.iPadMaxCap = iPadMaxCap
+    }
+
+    public func resolvedMaxWidth(forContainerWidth containerWidth: CGFloat) -> CGFloat {
+        let hasTrailing = trailingIconCount > 0 || trailingCustomWidth > 0
+        let baseChrome: CGFloat = hasTrailing ? 62 : 44
+        let leadingReserved = (hasBackButton ? 52 : 0) + extraLeadingWidth
+        let trailingIconsReserved: CGFloat = trailingIconCount > 0
+            ? CGFloat(trailingIconCount) * 44
+            : 0
+        let totalOverhead = baseChrome + leadingReserved + trailingIconsReserved + trailingCustomWidth
+        return min(iPadMaxCap, max(136, floor(containerWidth - totalOverhead)))
+    }
+}
+
 /// Native top-bar horizontal category strip designed for `ToolbarItem(placement: .topBarLeading)`.
 /// Relies on the system iOS 26 navigation bar glass platter for native morphing transitions across Push/Pop.
 public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
@@ -96,10 +166,12 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
     public let titleProvider: (Item) -> String
     public var badgeProvider: ((Item) -> Int)?
     public var badgeRevision: Int
-    public var maxWidth: CGFloat
+    public var maxWidth: CGFloat?
+    public var budget: ToolbarStripBudget?
     public var onSelect: (Item) -> Void
     public var onReselect: ((Item) -> Void)?
 
+    @Environment(\.toolbarContainerWidth) private var toolbarContainerWidth
     @Namespace private var pillNamespace
     @State private var measuredContentWidth: CGFloat = 0
 
@@ -109,7 +181,8 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
         titleProvider: @escaping (Item) -> String,
         badgeProvider: ((Item) -> Int)? = nil,
         badgeRevision: Int = 0,
-        maxWidth: CGFloat = 256,
+        maxWidth: CGFloat? = nil,
+        budget: ToolbarStripBudget? = nil,
         onSelect: @escaping (Item) -> Void,
         onReselect: ((Item) -> Void)? = nil
     ) {
@@ -119,12 +192,38 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
         self.badgeProvider = badgeProvider
         self.badgeRevision = badgeRevision
         self.maxWidth = maxWidth
+        self.budget = budget
         self.onSelect = onSelect
         self.onReselect = onReselect
     }
 
+    private var effectiveMaxWidth: CGFloat {
+        let containerWidth = toolbarContainerWidth ?? Self.fallbackWindowWidth()
+        if let budget {
+            let budgeted = budget.resolvedMaxWidth(forContainerWidth: containerWidth)
+            return maxWidth.map { min($0, budgeted) } ?? budgeted
+        }
+        return maxWidth ?? 256
+    }
+
+    private static func fallbackWindowWidth() -> CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        if let width = activeScene?.keyWindow?.bounds.width, width > 0 {
+            return width
+        }
+        if let width = activeScene?.windows.first?.bounds.width, width > 0 {
+            return width
+        }
+        if let width = activeScene?.screen.bounds.width, width > 0 {
+            return width
+        }
+        return 390
+    }
+
     public var body: some View {
         let _ = badgeRevision
+        let maxAllowedWidth = effectiveMaxWidth
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
@@ -182,7 +281,7 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
                 }
             }
             .frame(
-                width: measuredContentWidth > 0 ? min(max(measuredContentWidth, 64), maxWidth) : maxWidth,
+                width: measuredContentWidth > 0 ? min(max(measuredContentWidth, 64), maxAllowedWidth) : maxAllowedWidth,
                 height: 36
             )
             .clipShape(Capsule())
