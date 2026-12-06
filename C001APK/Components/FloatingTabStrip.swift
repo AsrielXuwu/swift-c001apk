@@ -270,7 +270,7 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
                         .id(item.id)
                     }
                 }
-                .padding(.horizontal, 2)
+                .padding(.horizontal, 1)
                 .animation(.snappy(duration: 0.24), value: selection?.id)
                 .onGeometryChange(for: CGFloat.self) { geo in
                     geo.size.width

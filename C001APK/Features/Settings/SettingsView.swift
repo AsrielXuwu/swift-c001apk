@@ -30,7 +30,20 @@ public struct SettingsView: View {
                         }
                         .tag(preset.id)
                     }
+                    HStack {
+                        Circle()
+                            .fill(settings.customAccentColor)
+                            .frame(width: 14, height: 14)
+                        Text("自定义颜色")
+                    }
+                    .tag(BrandPreset.customID)
                 }
+
+                ColorPicker(
+                    "自定义主题颜色",
+                    selection: customAccentColorBinding,
+                    supportsOpacity: false
+                )
 
                 Picker("深色模式", selection: $settings.appearanceMode) {
                     ForEach(AppearanceMode.allCases) { mode in
@@ -47,6 +60,7 @@ public struct SettingsView: View {
                     showRootTabEditor = true
                 }
 
+                Toggle("滑动时自动收起底栏", isOn: $settings.autoMinimizeTabBarOnScroll)
                 Toggle("不写东西（隐藏主页发布按钮）", isOn: $settings.hideHomePublishButton)
                 Toggle("触感反馈", isOn: $settings.enableHapticFeedback)
             }
@@ -271,5 +285,15 @@ public struct SettingsView: View {
         } catch {
             appState.showToast("检查更新失败：\(error.localizedDescription)")
         }
+    }
+
+    private var customAccentColorBinding: Binding<Color> {
+        Binding(
+            get: { appState.settings.accentColor },
+            set: { newColor in
+                appState.settings.customAccentColor = newColor
+                appState.settings.brandPresetIndex = BrandPreset.customID
+            }
+        )
     }
 }
