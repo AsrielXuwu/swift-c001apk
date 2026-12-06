@@ -241,7 +241,7 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
                         } label: {
                             HStack(spacing: 4) {
                                 Text(titleProvider(item))
-                                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                    .font(.callout.weight(isSelected ? .semibold : .medium))
                                     .foregroundStyle(isSelected ? Color(uiColor: .label) : Color(uiColor: .secondaryLabel))
                                     .lineLimit(1)
                                     .fixedSize()
@@ -255,8 +255,8 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
                                         .foregroundStyle(.white)
                                 }
                             }
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
                             .background {
                                 if isSelected {
                                     Capsule()
@@ -282,7 +282,7 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
             }
             .frame(
                 width: measuredContentWidth > 0 ? min(max(measuredContentWidth, 64), maxAllowedWidth) : maxAllowedWidth,
-                height: 36
+                height: 38
             )
             .clipShape(Capsule())
             .onAppear {
