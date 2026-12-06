@@ -32,6 +32,7 @@ public struct MessagesView: View {
         .c001PageBackground()
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .c001MinimalBackButton(isActive: true)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 ToolbarCategoryStrip(

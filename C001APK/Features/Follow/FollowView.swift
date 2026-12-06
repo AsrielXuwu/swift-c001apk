@@ -39,6 +39,7 @@ public struct FollowView: View {
             .c001PageBackground()
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .c001MinimalBackButton(isActive: showsBackButton)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ToolbarCategoryStrip(

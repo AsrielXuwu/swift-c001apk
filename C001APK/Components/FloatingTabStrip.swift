@@ -148,13 +148,155 @@ public struct ToolbarStripBudget: Sendable, Equatable {
 
     public func resolvedMaxWidth(forContainerWidth containerWidth: CGFloat) -> CGFloat {
         let hasTrailing = trailingIconCount > 0 || trailingCustomWidth > 0
-        let baseChrome: CGFloat = hasTrailing ? 62 : 44
-        let leadingReserved = (hasBackButton ? 52 : 0) + extraLeadingWidth
-        let trailingIconsReserved: CGFloat = trailingIconCount > 0
-            ? CGFloat(trailingIconCount) * 44
-            : 0
+        // Account for iOS 26 UINavigationBar horizontal margins, glass platter padding,
+        // and trailing bar breathing room even when no trailing actions exist.
+        let baseChrome: CGFloat = hasTrailing ? 72 : 68
+        // Assumes `.minimal` icon-only back pill (~44pt + spacing); custom/leading items use extraLeadingWidth.
+        let leadingReserved = (hasBackButton ? 58 : 0) + extraLeadingWidth
+        let trailingIconsReserved: CGFloat
+        if trailingIconCount <= 0 {
+            trailingIconsReserved = 0
+        } else {
+            trailingIconsReserved = 44 + CGFloat(trailingIconCount - 1) * 50
+        }
         let totalOverhead = baseChrome + leadingReserved + trailingIconsReserved + trailingCustomWidth
         return min(iPadMaxCap, max(136, floor(containerWidth - totalOverhead)))
+    }
+}
+
+private struct MinimalBackButtonModifier: ViewModifier {
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                MinimalBackButtonObserver(isActive: isActive)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+public extension View {
+    /// Collapses the pushing screen's back button title to `.minimal` (chevron pill only) while
+    /// this view displays a top-bar `ToolbarCategoryStrip`, restoring it on pop so unrelated
+    /// destinations keep their native back button label.
+    func c001MinimalBackButton(isActive: Bool = true) -> some View {
+        modifier(MinimalBackButtonModifier(isActive: isActive))
+    }
+}
+
+private struct MinimalBackButtonObserver: UIViewControllerRepresentable {
+    let isActive: Bool
+
+    func makeUIViewController(context: Context) -> ObserverViewController {
+        let controller = ObserverViewController()
+        controller.isActive = isActive
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: ObserverViewController, context: Context) {
+        uiViewController.isActive = isActive
+        uiViewController.reconcile()
+    }
+
+    static func dismantleUIViewController(_ uiViewController: ObserverViewController, coordinator: ()) {
+        uiViewController.handleDismantle()
+    }
+
+    final class ObserverViewController: UIViewController {
+        var isActive = true
+
+        private weak var adjustedPreviousVC: UIViewController?
+        private var savedDisplayMode: UINavigationItem.BackButtonDisplayMode = .default
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            reconcile()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            reconcile()
+        }
+
+        override func viewWillLayoutSubviews() {
+            super.viewWillLayoutSubviews()
+            reconcile()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            reconcile()
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            if !isHostedInNavigationStack() {
+                restoreIfNeeded()
+            }
+        }
+
+        func handleDismantle() {
+            restoreIfNeeded()
+        }
+
+        func reconcile() {
+            guard isActive else {
+                restoreIfNeeded()
+                return
+            }
+            guard let host = enclosingNavigationChild(),
+                  let nav = host.navigationController,
+                  let idx = nav.viewControllers.firstIndex(of: host),
+                  idx > 0 else {
+                return
+            }
+            let prevVC = nav.viewControllers[idx - 1]
+            if adjustedPreviousVC !== prevVC {
+                restoreIfNeeded()
+                adjustedPreviousVC = prevVC
+                savedDisplayMode = prevVC.navigationItem.backButtonDisplayMode
+            }
+            if prevVC.navigationItem.backButtonDisplayMode != .minimal {
+                prevVC.navigationItem.backButtonDisplayMode = .minimal
+                nav.navigationBar.setNeedsLayout()
+            }
+        }
+
+        private func restoreIfNeeded() {
+            guard let prevVC = adjustedPreviousVC else { return }
+            if prevVC.navigationItem.backButtonDisplayMode != savedDisplayMode {
+                prevVC.navigationItem.backButtonDisplayMode = savedDisplayMode
+                prevVC.navigationController?.navigationBar.setNeedsLayout()
+            }
+            adjustedPreviousVC = nil
+        }
+
+        private func enclosingNavigationChild() -> UIViewController? {
+            var current: UIViewController? = parent ?? self
+            while let candidate = current {
+                if candidate.parent is UINavigationController {
+                    return candidate
+                }
+                current = candidate.parent
+            }
+            return nil
+        }
+
+        private func isHostedInNavigationStack() -> Bool {
+            guard let host = enclosingNavigationChild(),
+                  let nav = host.navigationController else {
+                return false
+            }
+            return nav.viewControllers.contains(host)
+        }
     }
 }
 

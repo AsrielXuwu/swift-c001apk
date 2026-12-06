@@ -609,6 +609,7 @@ public struct ScopedSearchView: View {
         .c001PageBackground()
         .navigationTitle(isShowingResults ? "" : (context.title.isEmpty ? "搜索\(context.kind.scopeLabel)" : "\(context.kind.scopeLabel)：\(context.title)"))
         .navigationBarTitleDisplayMode(.inline)
+        .c001MinimalBackButton(isActive: isShowingResults)
         .searchable(
             text: $viewModel.query,
             placement: .navigationBarDrawer(displayMode: .always),

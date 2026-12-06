@@ -3645,35 +3645,33 @@ public struct PageFeedView: View {
             .c001PageBackground()
             .navigationTitle(subTabs.isEmpty ? title : "")
             .navigationBarTitleDisplayMode(.inline)
+            .c001MinimalBackButton(isActive: !subTabs.isEmpty)
             .animation(.snappy(duration: 0.24), value: subTabs.isEmpty)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Group {
-                        if !subTabs.isEmpty {
-                            ToolbarCategoryStrip(
-                                items: subTabs,
-                                selection: activeTab,
-                                titleProvider: \.title,
-                                budget: ToolbarStripBudget(
-                                    hasBackButton: true,
-                                    trailingIconCount: currentSortOptions.isEmpty ? 1 : 2
-                                ),
-                                onSelect: { item in
-                                    pagerAligner.clear()
-                                    withAnimation(.snappy(duration: 0.24)) {
-                                        selectedTabID = item.id
-                                    }
-                                },
-                                onReselect: { item in
-                                    withAnimation(.snappy) {
-                                        proxy.scrollTo("page-top-\(item.id)", anchor: .top)
-                                    }
+                if !subTabs.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ToolbarCategoryStrip(
+                            items: subTabs,
+                            selection: activeTab,
+                            titleProvider: \.title,
+                            budget: ToolbarStripBudget(
+                                hasBackButton: true,
+                                trailingIconCount: currentSortOptions.isEmpty ? 1 : 2
+                            ),
+                            onSelect: { item in
+                                pagerAligner.clear()
+                                withAnimation(.snappy(duration: 0.24)) {
+                                    selectedTabID = item.id
                                 }
-                            )
-                            .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
-                        }
+                            },
+                            onReselect: { item in
+                                withAnimation(.snappy) {
+                                    proxy.scrollTo("page-top-\(item.id)", anchor: .top)
+                                }
+                            }
+                        )
+                        .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
                     }
-                    .animation(.spring(response: 0.34, dampingFraction: 0.86), value: subTabs.isEmpty)
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -4197,6 +4195,7 @@ public struct CoolPicView: View {
             .c001PageBackground()
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .c001MinimalBackButton(isActive: true)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ToolbarCategoryStrip(
@@ -4829,6 +4828,7 @@ public struct ProductCategoryBrowserView: View {
             .c001PageBackground()
             .navigationTitle(!isSearching && !groups.isEmpty ? "" : "数码品牌分类库")
             .navigationBarTitleDisplayMode(.inline)
+            .c001MinimalBackButton(isActive: !isSearching && !groups.isEmpty)
             .animation(.snappy(duration: 0.24), value: !isSearching && !groups.isEmpty)
             .toolbar {
                 if !isSearching && !groups.isEmpty {
