@@ -28,6 +28,7 @@ public final class FeedDetailViewModel {
     public private(set) var hasMoreReplies = true
     public private(set) var hasMoreAnswers = true
     public private(set) var errorMessage: String?
+    public private(set) var isDeletedOrUnavailable = false
     public private(set) var didCheckScrollDetail = false
 
     private var currentReplyPage = 1
@@ -73,19 +74,33 @@ public final class FeedDetailViewModel {
     }
 
     public func loadAll(appState: AppState, forceRefreshDetail: Bool = false) async {
-        guard !feedID.isEmpty, feedID != "0" else {
+        isDeletedOrUnavailable = false
+        guard !feedID.isEmpty, feedID != "0", !feedID.hasPrefix("deleted-") else {
             isLoadingFeed = false
             isRefreshingDetail = false
             isResolvingInitialDetail = false
             isLoadingReplies = false
-            if feed == nil {
-                errorMessage = "无效的动态 ID"
-            }
+            feed = nil
+            isDeletedOrUnavailable = true
+            errorMessage = "该动态已被删除或不存在"
+            return
+        }
+
+        if feed?.isDeleted == true {
+            isLoadingFeed = false
+            isRefreshingDetail = false
+            isResolvingInitialDetail = false
+            isLoadingReplies = false
+            feed = nil
+            isDeletedOrUnavailable = true
+            errorMessage = "该动态已被删除或不存在"
+            appState.invalidateFeedDetailCache(id: feedID)
             return
         }
 
         if !forceRefreshDetail,
            let cached = appState.cachedFeedDetail(id: feedID),
+           !cached.isDeleted,
            feed == nil || appState.verifiedDetailIDs.contains(feedID) {
             feed = cached
         }
@@ -130,7 +145,10 @@ public final class FeedDetailViewModel {
                 ? fetchFeedDetail(appState: appState)
                 : nil
             let (loadedDetail, _) = await (detailTask, answersTask)
-            if var loaded = loadedDetail {
+            if var loaded = loadedDetail,
+               !loaded.isDeleted,
+               !loaded.effectiveFeedID.isEmpty,
+               (loaded.id == feedID || loaded.effectiveFeedID == feedID) {
                 loaded.mergePreservedMetadata(from: initialFeed)
                 preheatFeedMedia(loaded)
                 if !Self.isBodyEquivalent(initialFeed, loaded) {
@@ -154,7 +172,10 @@ public final class FeedDetailViewModel {
             ? ()
             : await fetchReplies(page: 1, append: false, appState: appState)
 
-        if var loaded = await loadedFeed {
+        if var loaded = await loadedFeed,
+           !loaded.isDeleted,
+           !loaded.effectiveFeedID.isEmpty,
+           (loaded.id == feedID || loaded.effectiveFeedID == feedID) {
             if let initialFeed {
                 loaded.mergePreservedMetadata(from: initialFeed)
             }
@@ -207,7 +228,10 @@ public final class FeedDetailViewModel {
             appState.cacheFeedDetail(current, verified: true)
             return
         }
-        guard var loaded = await fetchFeedDetail(appState: appState) else { return }
+        guard var loaded = await fetchFeedDetail(appState: appState),
+              !loaded.isDeleted,
+              !loaded.effectiveFeedID.isEmpty,
+              (loaded.id == feedID || loaded.effectiveFeedID == feedID) else { return }
         loaded.mergePreservedMetadata(from: current)
         preheatFeedMedia(loaded)
         guard !Self.isBodyEquivalent(current, loaded) else {
@@ -307,6 +331,13 @@ public final class FeedDetailViewModel {
         do {
             return try await API.feedDetail(id: feedID)
         } catch {
+            if let apiErr = error as? APIError, apiErr.isUnavailableOrDeletedFeedError {
+                isDeletedOrUnavailable = true
+                errorMessage = "该动态已被删除或不存在"
+                feed = nil
+                appState.invalidateFeedDetailCache(id: feedID)
+                return nil
+            }
             // If we already have the feed card summary from timeline, do not block
             // the user with an extra captcha popup just for refreshing detail metadata.
             if feed != nil, case APIError.captchaRequired = error {
@@ -314,7 +345,17 @@ public final class FeedDetailViewModel {
             }
             let retried = await appState.handleAPIError(error)
             if retried {
-                return try? await API.feedDetail(id: feedID)
+                do {
+                    return try await API.feedDetail(id: feedID)
+                } catch {
+                    if let apiErr = error as? APIError, apiErr.isUnavailableOrDeletedFeedError {
+                        isDeletedOrUnavailable = true
+                        errorMessage = "该动态已被删除或不存在"
+                        feed = nil
+                        appState.invalidateFeedDetailCache(id: feedID)
+                    }
+                    return nil
+                }
             } else if feed == nil {
                 errorMessage = error.localizedDescription
             }

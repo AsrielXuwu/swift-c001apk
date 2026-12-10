@@ -149,6 +149,13 @@ public final class AppState {
         }
     }
 
+    public func invalidateFeedDetailCache(id: String) {
+        guard !id.isEmpty else { return }
+        cachedFeedDetails.removeValue(forKey: id)
+        cachedFeedOrder.removeAll { $0 == id }
+        verifiedDetailIDs.remove(id)
+    }
+
     public func cachedUserProfile(uid: String) -> UserProfile? {
         let clean = (uid.removingPercentEncoding ?? uid).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return nil }

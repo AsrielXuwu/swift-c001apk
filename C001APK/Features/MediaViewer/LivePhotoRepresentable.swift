@@ -219,12 +219,19 @@ public final class ZoomContainerScrollView: UIScrollView {
 }
 
 public struct ZoomableImageScrollView: UIViewRepresentable {
-    public let image: UIImage
+    public let image: UIImage?
+    public var animatedGIFData: Data? = nil
     public var preferHDR: Bool = false
     public let onSingleTap: () -> Void
 
-    public init(image: UIImage, preferHDR: Bool = false, onSingleTap: @escaping () -> Void) {
+    public init(
+        image: UIImage?,
+        animatedGIFData: Data? = nil,
+        preferHDR: Bool = false,
+        onSingleTap: @escaping () -> Void
+    ) {
         self.image = image
+        self.animatedGIFData = animatedGIFData
         self.preferHDR = preferHDR
         self.onSingleTap = onSingleTap
     }
@@ -269,6 +276,41 @@ public struct ZoomableImageScrollView: UIViewRepresentable {
     public func updateUIView(_ uiView: ZoomContainerScrollView, context: Context) {
         context.coordinator.onSingleTap = onSingleTap
         context.coordinator.imageView?.preferredImageDynamicRange = preferHDR ? .high : .standard
+
+        if let animatedGIFData {
+            let currentHash = animatedGIFData.hashValue
+            if context.coordinator.lastGIFDataHash != currentHash {
+                context.coordinator.lastGIFDataHash = currentHash
+                if context.coordinator.imageView?.image == nil, let image {
+                    context.coordinator.imageView?.image = image
+                }
+                let coordinator = context.coordinator
+                coordinator.decodeTask?.cancel()
+                let rawData = animatedGIFData
+                coordinator.decodeTask = Task {
+                    let decoded = await Task.detached(priority: .userInitiated) {
+                        AnimatedGIFView.decodeAnimatedGIF(from: rawData, maxPixelSize: 1400) ?? UIImage(data: rawData)
+                    }.value
+                    guard !Task.isCancelled,
+                          let decoded,
+                          coordinator.lastGIFDataHash == currentHash,
+                          let imageView = coordinator.imageView,
+                          let scrollView = coordinator.scrollView else { return }
+                    let wasAtRestScale = abs(scrollView.zoomScale - scrollView.minimumZoomScale) < 0.01
+                    imageView.image = decoded
+                    if wasAtRestScale {
+                        scrollView.zoomScale = scrollView.minimumZoomScale
+                        scrollView.isScrollEnabled = false
+                    }
+                    scrollView.setNeedsLayout()
+                }
+            }
+            return
+        }
+
+        context.coordinator.decodeTask?.cancel()
+        context.coordinator.decodeTask = nil
+        context.coordinator.lastGIFDataHash = 0
         if context.coordinator.imageView?.image !== image {
             let wasAtRestScale = abs(uiView.zoomScale - uiView.minimumZoomScale) < 0.01
             context.coordinator.imageView?.image = image
@@ -280,11 +322,20 @@ public struct ZoomableImageScrollView: UIViewRepresentable {
         }
     }
 
+    public static func dismantleUIView(_ uiView: ZoomContainerScrollView, coordinator: Coordinator) {
+        coordinator.decodeTask?.cancel()
+        coordinator.decodeTask = nil
+        coordinator.lastGIFDataHash = 0
+        coordinator.imageView?.image = nil
+    }
+
     @MainActor
     public final class Coordinator: NSObject, UIScrollViewDelegate {
         weak var imageView: UIImageView?
         weak var scrollView: ZoomContainerScrollView?
         var onSingleTap: () -> Void
+        var lastGIFDataHash: Int = 0
+        var decodeTask: Task<Void, Never>?
 
         init(onSingleTap: @escaping () -> Void) {
             self.onSingleTap = onSingleTap

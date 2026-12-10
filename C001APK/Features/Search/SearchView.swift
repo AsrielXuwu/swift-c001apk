@@ -349,7 +349,12 @@ public struct SearchView: View {
                 ? feed.messageTitle
                 : FeedHTMLParser.plainText(feed.message).trimmingCharacters(in: .whitespacesAndNewlines)
             Button {
-                appState.push(.feed(id: feed.effectiveFeedID, initial: feed))
+                let targetID = feed.effectiveFeedID
+                if feed.isDeleted || targetID.isEmpty {
+                    appState.showToast("该动态已被删除或不存在")
+                } else {
+                    appState.push(.feed(id: targetID, initial: feed))
+                }
             } label: {
                 HStack(alignment: .top, spacing: 10) {
                     Text("\(rank)")

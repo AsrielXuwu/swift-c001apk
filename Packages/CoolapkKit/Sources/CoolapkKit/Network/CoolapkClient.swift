@@ -799,10 +799,30 @@ public actor CoolapkClient {
         request.httpMethod = "GET"
         applySignedClientHeaders(to: &request, appToken: appToken, includeAccept: false)
 
-        let (data, _) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse,
+           let finalURL = http.url,
+           finalURL.path.contains("/feed/"),
+           let pathFeedID = finalURL.path.split(separator: "/").last.map(String.init),
+           !pathFeedID.isEmpty,
+           pathFeedID != cleanID {
+            throw APIError.message("该动态已被删除或不存在")
+        }
         let json = try JSON(data: data)
-        guard json.data.exists else {
-            throw APIError.decoding
+        if json.status.exists && json.status.int < 0 {
+            let text = json.message.string
+            throw APIError.message(text.isEmpty ? "该动态已被删除或不存在" : text)
+        }
+        guard json.data.exists, json.data.isObject else {
+            let text = json.message.string
+            throw APIError.message(text.isEmpty ? "该动态已被删除或不存在" : text)
+        }
+        let returnedID = json.data.id.identifier.isEmpty ? json.data.entityId.identifier : json.data.id.identifier
+        if !returnedID.isEmpty && returnedID != "0" && returnedID != cleanID {
+            throw APIError.message("该动态已被删除或不存在")
+        }
+        if FeedItem.indicatesDeletedOrUnavailable(json: json.data) {
+            throw APIError.message("该动态已被删除或不存在")
         }
         return json
     }

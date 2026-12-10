@@ -549,9 +549,13 @@ private struct MediaPageItemView: View {
     var body: some View {
         ZStack {
             if let gifData, (item.isGif || gifData.starts(with: [0x47, 0x49, 0x46])) {
-                AnimatedGIFView(data: gifData, contentMode: .scaleAspectFit)
-                    .ignoresSafeArea(.all)
-                    .onTapGesture(perform: onToggleControls)
+                ZoomableImageScrollView(
+                    image: loadedResult?.image,
+                    animatedGIFData: gifData,
+                    preferHDR: false,
+                    onSingleTap: onToggleControls
+                )
+                .ignoresSafeArea(.all)
             } else if let loadedResult {
                 let isHDR = !disableHDR && (loadedResult.hasHDRGainMap || item.isHdr)
                 ZStack {
@@ -590,10 +594,15 @@ private struct MediaPageItemView: View {
                     Text("图片加载失败")
                         .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
                 .onTapGesture(perform: onToggleControls)
             } else {
                 ProgressView()
                     .tint(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onToggleControls)
             }
         }
         .ignoresSafeArea(.all)

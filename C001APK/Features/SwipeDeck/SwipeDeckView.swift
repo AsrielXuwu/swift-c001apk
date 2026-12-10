@@ -307,7 +307,10 @@ public struct SwipeDeckView: View {
 
     private func openFeedDetail(_ feed: FeedItem, transitionID: String, scrollToComments: Bool = false) {
         let targetID = feed.effectiveFeedID
-        guard !targetID.isEmpty else { return }
+        guard !feed.isDeleted, !targetID.isEmpty else {
+            appState.showToast("该动态已被删除或不存在")
+            return
+        }
         appState.push(.feed(
             id: targetID,
             initial: targetID == feed.id ? feed : nil,

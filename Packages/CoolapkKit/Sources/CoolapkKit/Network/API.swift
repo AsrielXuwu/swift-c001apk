@@ -1393,34 +1393,70 @@ public enum API: Sendable {
 
     // MARK: - Feed Detail & Replies
 
-    public static func feedDetail(id: String, allowPublicFallback: Bool = true) async throws -> FeedItem {
+    public static func feedDetail(
+        id: String,
+        allowPublicFallback: Bool = true,
+        allowReplyResolution: Bool = false
+    ) async throws -> FeedItem {
+        let cleanID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty, cleanID != "0", !cleanID.hasPrefix("deleted-") else {
+            throw APIError.message("该动态已被删除或不存在")
+        }
         do {
-            let json = try await client.get("/v6/feed/detail", ["id": id, "withSubTabFeedCard": "1"], clearProofOnCaptcha: !allowPublicFallback)
+            let json = try await client.get("/v6/feed/detail", ["id": cleanID, "withSubTabFeedCard": "1"], clearProofOnCaptcha: !allowPublicFallback)
             let data = json.data
+            guard data.exists, data.isObject, !FeedItem.indicatesDeletedOrUnavailable(json: data) else {
+                throw APIError.message("该动态已被删除或不存在")
+            }
             let entityType = data.entityType.string.lowercased()
             let parentFID = [data.fid.identifier, data.feed_id.identifier, data.feedId.identifier]
-                .first { !$0.isEmpty && $0 != "0" && $0 != id }
-            if (entityType == "feed_reply" || entityType == "reply"),
-               let parentFID,
-               let parentJSON = try? await client.get("/v6/feed/detail", ["id": parentFID, "withSubTabFeedCard": "1"], clearProofOnCaptcha: false),
-               parentJSON.data.isObject,
-               !parentJSON.data.id.identifier.isEmpty {
+                .first { !$0.isEmpty && $0 != "0" && $0 != cleanID }
+            if (entityType == "feed_reply" || entityType == "reply") {
+                guard allowReplyResolution,
+                      let parentFID,
+                      let parentJSON = try? await client.get("/v6/feed/detail", ["id": parentFID, "withSubTabFeedCard": "1"], clearProofOnCaptcha: false),
+                      parentJSON.data.isObject,
+                      !FeedItem.indicatesDeletedOrUnavailable(json: parentJSON.data),
+                      !parentJSON.data.id.identifier.isEmpty else {
+                    throw APIError.message("该动态已被删除或不存在")
+                }
                 var parentItem = FeedItem(json: parentJSON.data)
+                guard !parentItem.isDeleted, !parentItem.effectiveFeedID.isEmpty else {
+                    throw APIError.message("该动态已被删除或不存在")
+                }
                 await enrichSubTabPriceIfNeeded(&parentItem, rawJSON: parentJSON.data)
                 return parentItem
             }
             var item = FeedItem(json: data)
+            let returnedID = item.effectiveFeedID
+            guard !item.isDeleted,
+                  !returnedID.isEmpty,
+                  (item.id == cleanID || returnedID == cleanID) else {
+                throw APIError.message("该动态已被删除或不存在")
+            }
             await enrichSubTabPriceIfNeeded(&item, rawJSON: data)
             return item
         } catch let error as APIError {
-            // If `id` came from a notification reply link (`feed_reply` ID rather than top-level `feed` ID),
-            // `/v6/feed/detail` returns "无法访问该数据". Probe replyDetail / replyList to resolve the parent `fid`.
-            if let resolvedFromReply = await resolveFeedFromReplyIDIfPossible(replyID: id, allowPublicFallback: allowPublicFallback) {
+            // Only probe replyDetail / replyList when explicitly triggered from a reply notification,
+            // so a deleted feed ID can never collide with an unrelated reply ID in dy_feed_reply.
+            if allowReplyResolution,
+               let resolvedFromReply = await resolveFeedFromReplyIDIfPossible(replyID: cleanID, allowPublicFallback: allowPublicFallback),
+               !resolvedFromReply.isDeleted,
+               !resolvedFromReply.effectiveFeedID.isEmpty {
                 return resolvedFromReply
             }
-            if allowPublicFallback {
-                if let pub = try? await client.publicFeedJSON(id: id) {
-                    return FeedItem(json: pub.data)
+            let alreadyExplicitDeleted: Bool = {
+                guard case let .message(msg) = error else { return false }
+                return msg.contains("已删除") || msg.contains("不存在")
+            }()
+            if allowPublicFallback && !alreadyExplicitDeleted {
+                if let pub = try? await client.publicFeedJSON(id: cleanID) {
+                    let pubItem = FeedItem(json: pub.data)
+                    if !pubItem.isDeleted,
+                       !pubItem.effectiveFeedID.isEmpty,
+                       (pubItem.id == cleanID || pubItem.effectiveFeedID == cleanID) {
+                        return pubItem
+                    }
                 }
             }
             throw error

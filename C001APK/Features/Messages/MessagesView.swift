@@ -461,6 +461,26 @@ public struct MessagesView: View {
 
         // 2. Notification with resolved parent feed ID (comment, reply, @me, like) -> open FeedDetailView directly
         if !item.feedID.isEmpty {
+            if item.feedID == item.replyID && !item.replyID.isEmpty {
+                let targetReplyID = item.replyID
+                Task { @MainActor in
+                    do {
+                        let resolved = try await API.feedDetail(
+                            id: targetReplyID,
+                            allowPublicFallback: true,
+                            allowReplyResolution: true
+                        )
+                        appState.push(.feed(
+                            id: resolved.effectiveFeedID,
+                            initial: resolved,
+                            transitionID: transitionID
+                        ))
+                    } catch {
+                        _ = await appState.handleAPIError(error)
+                    }
+                }
+                return
+            }
             appState.push(.feed(
                 id: item.feedID,
                 initial: item.initialFeed,

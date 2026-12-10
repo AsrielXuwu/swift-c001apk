@@ -71,6 +71,15 @@ public struct FeedDetailView: View {
             } else if viewModel.isLoadingFeed {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewModel.isDeletedOrUnavailable {
+                ContentUnavailableView {
+                    Label("动态已被删除或不存在", systemImage: "doc.text.magnifyingglass")
+                } description: {
+                    Text(viewModel.errorMessage ?? "原动态可能已被作者删除或无法访问")
+                } actions: {
+                    Button("返回") { dismiss() }
+                        .buttonStyle(.borderedProminent)
+                }
             } else {
                 ContentUnavailableView {
                     Label("加载失败", systemImage: "exclamationmark.triangle")
@@ -128,8 +137,12 @@ public struct FeedDetailView: View {
                             }
                             Divider()
                             Button {
-                                UIPasteboard.general.string = "https://www.coolapk.com/feed/\(feed.id)"
-                                appState.showToast("已复制动态链接")
+                                let targetID = feed.effectiveFeedID
+                                if feed.isDeleted || targetID.isEmpty {
+                                    appState.showToast("该动态已被删除或不存在")
+                                } else {
+                                    appState.copyLinkToPasteboard("https://www.coolapk.com/feed/\(targetID)", toastMessage: "已复制动态链接")
+                                }
                             } label: {
                                 Label("复制链接", systemImage: "link")
                             }
@@ -353,8 +366,10 @@ public struct FeedDetailView: View {
                         .c001NestedSurface(cornerRadius: 16)
                         .applyZoomSource(id: "detail-quote-\(detailSeed)", in: zoomNamespace, cornerRadius: 16)
                         .onTapGesture {
-                            if !source.id.isEmpty {
+                            if !source.isDeleted, !source.id.isEmpty, source.id != "0" {
                                 appState.push(.feed(id: source.id, transitionID: "detail-quote-\(detailSeed)"))
+                            } else {
+                                appState.showToast("原动态已被删除或不存在")
                             }
                         }
                     }

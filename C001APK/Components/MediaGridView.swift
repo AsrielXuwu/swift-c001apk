@@ -1075,7 +1075,7 @@ public struct AnimatedGIFView: UIViewRepresentable {
         var decodeTask: Task<Void, Never>?
     }
 
-    nonisolated private static func decodeAnimatedGIF(from data: Data) -> UIImage? {
+    nonisolated public static func decodeAnimatedGIF(from data: Data, maxPixelSize: Int = 900) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
         guard count > 1 else { return UIImage(data: data) }
@@ -1084,7 +1084,7 @@ public struct AnimatedGIFView: UIViewRepresentable {
         let thumbOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 900
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ]
 
         var frames: [UIImage] = []

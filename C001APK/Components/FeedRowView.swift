@@ -125,8 +125,12 @@ public struct FeedRowView: View {
     }
 
     private func openFeedDetail(scrollToComments: Bool = false) {
+        let targetID = feed.effectiveFeedID
+        guard !feed.isDeleted, !targetID.isEmpty else {
+            appState.showToast("该动态已被删除或不存在")
+            return
+        }
         if scrollToComments {
-            let targetID = feed.effectiveFeedID
             appState.push(.feed(
                 id: targetID,
                 initial: targetID == feed.id ? feed : nil,
@@ -136,7 +140,6 @@ public struct FeedRowView: View {
         } else if let onSelectFeed {
             onSelectFeed()
         } else {
-            let targetID = feed.effectiveFeedID
             appState.push(.feed(
                 id: targetID,
                 initial: targetID == feed.id ? feed : nil,
@@ -237,7 +240,12 @@ public struct FeedRowView: View {
                 }
 
                 Button {
-                    appState.copyLinkToPasteboard("https://www.coolapk.com/feed/\(feed.id)")
+                    let targetID = feed.effectiveFeedID
+                    if feed.isDeleted || targetID.isEmpty {
+                        appState.showToast("该动态已被删除或不存在")
+                    } else {
+                        appState.copyLinkToPasteboard("https://www.coolapk.com/feed/\(targetID)")
+                    }
                 } label: {
                     Label("复制链接", systemImage: "link")
                 }
@@ -362,8 +370,10 @@ public struct FeedRowView: View {
                         appState.openRawLink(link, transitionID: "quotelink-\(transitionSeed)")
                     },
                     onCardTap: {
-                        if !source.id.isEmpty {
+                        if !source.isDeleted, !source.id.isEmpty, source.id != "0" {
                             appState.push(.feed(id: source.id, transitionID: "quote-\(transitionSeed)"))
+                        } else {
+                            appState.showToast("原动态已被删除或不存在")
                         }
                     }
                 )
@@ -378,8 +388,10 @@ public struct FeedRowView: View {
         .c001NestedSurface(cornerRadius: 16)
         .applyZoomSource(id: "quote-\(transitionSeed)", in: zoomNamespace, cornerRadius: 16)
         .onTapGesture {
-            if !source.id.isEmpty {
+            if !source.isDeleted, !source.id.isEmpty, source.id != "0" {
                 appState.push(.feed(id: source.id, transitionID: "quote-\(transitionSeed)"))
+            } else {
+                appState.showToast("原动态已被删除或不存在")
             }
         }
     }
