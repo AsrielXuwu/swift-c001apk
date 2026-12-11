@@ -51,15 +51,6 @@ public struct HomeView: View {
                 activeDisplayIndex: activeDisplayIndex
             )
             .c001PageBackground()
-            .safeAreaBar(edge: .top, spacing: 0) {
-                if case let .builtin(builtinTab) = activeDisplayTab {
-                    if builtinTab == .follow {
-                        followSegmentStrip(proxy: proxy)
-                    } else if let subCategories = viewModel.subCategoriesByTab[builtinTab], !subCategories.isEmpty {
-                        subCategoryStrip(categories: subCategories, for: builtinTab)
-                    }
-                }
-            }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .onGeometryChange(for: CGFloat.self) { geo in
                 geo.safeAreaInsets.bottom
@@ -90,19 +81,31 @@ public struct HomeView: View {
                 holdReleaseTask = nil
             }
             .overlay(alignment: .bottomTrailing) {
-                if !appState.settings.hideHomePublishButton {
-                    let shouldPreserveTabInset = !appState.homeNavigationPath.isEmpty || isHoldingTabInsetForReturn || appState.isTabBarHidden(for: .home)
-                    let missingTabInset = shouldPreserveTabInset ? max(0, lastRootBottomInset - currentSafeAreaBottom) : 0
-                    HomePublishFAB(fabState: fabState) {
-                        if appState.accounts.isLoggedIn {
-                            appState.composeMode = .newFeed
-                        } else {
-                            appState.showLoginSheet = true
+                let shouldPreserveTabInset = !appState.homeNavigationPath.isEmpty || isHoldingTabInsetForReturn || appState.isTabBarHidden(for: .home)
+                let missingTabInset = shouldPreserveTabInset ? max(0, lastRootBottomInset - currentSafeAreaBottom) : 0
+                let wheelKey = activeWheelKey(for: activeDisplayTab)
+
+                VStack(alignment: .trailing, spacing: 10) {
+                    homeBottomRightWheel(for: activeDisplayTab, proxy: proxy)
+                        .transition(
+                            .opacity
+                                .combined(with: .scale(scale: 0.82, anchor: .bottomTrailing))
+                                .combined(with: .offset(y: 10))
+                        )
+
+                    if !appState.settings.hideHomePublishButton {
+                        HomePublishFAB(fabState: fabState) {
+                            if appState.accounts.isLoggedIn {
+                                appState.composeMode = .newFeed
+                            } else {
+                                appState.showLoginSheet = true
+                            }
                         }
                     }
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 12 + missingTabInset)
                 }
+                .animation(.spring(response: 0.36, dampingFraction: 0.85), value: wheelKey)
+                .padding(.trailing, 16)
+                .padding(.bottom, 12 + missingTabInset)
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -353,13 +356,39 @@ public struct HomeView: View {
         ImagePipeline.shared.preheatRows(rows, from: index)
     }
 
-    private func followSegmentStrip(proxy: ScrollViewProxy) -> some View {
-        FloatingTabStrip(
+    private func activeWheelKey(for displayTab: HomeDisplayTab) -> String {
+        guard case let .builtin(builtinTab) = displayTab else { return "" }
+        if builtinTab == .follow {
+            return "follow-\(FollowSegment.allCases.count)"
+        }
+        if let subs = viewModel.subCategoriesByTab[builtinTab], subs.count > 1 {
+            return "\(builtinTab.rawValue)-\(subs.count)"
+        }
+        return ""
+    }
+
+    @ViewBuilder
+    private func homeBottomRightWheel(for displayTab: HomeDisplayTab, proxy: ScrollViewProxy) -> some View {
+        if case let .builtin(builtinTab) = displayTab {
+            if builtinTab == .follow {
+                followSegmentWheel(proxy: proxy)
+                    .id(builtinTab)
+            } else if let subCategories = viewModel.subCategoriesByTab[builtinTab], subCategories.count > 1 {
+                subCategoryWheel(categories: subCategories, for: builtinTab, proxy: proxy)
+                    .id(builtinTab)
+            }
+        }
+    }
+
+    private func followSegmentWheel(proxy: ScrollViewProxy) -> some View {
+        FloatingVerticalCategoryWheel(
             items: FollowSegment.allCases,
             selection: followViewModel.segment,
             titleProvider: { $0.rawValue },
             onSelect: { seg in
-                followViewModel.segment = seg
+                withAnimation(.snappy(duration: 0.24)) {
+                    followViewModel.segment = seg
+                }
             },
             onReselect: { seg in
                 withAnimation(.snappy) {
@@ -370,16 +399,19 @@ public struct HomeView: View {
         )
     }
 
-    private func subCategoryStrip(categories: [HomeSection], for tab: HomeTabType) -> some View {
-        FloatingTabStrip(
+    private func subCategoryWheel(categories: [HomeSection], for tab: HomeTabType, proxy: ScrollViewProxy) -> some View {
+        FloatingVerticalCategoryWheel(
             items: categories,
             selection: viewModel.selectedSubCategoryByTab[tab],
             titleProvider: \.title,
             onSelect: { item in
                 Task { await viewModel.selectSubCategory(item, for: tab, appState: appState) }
             },
-            onReselect: { item in
-                Task { await viewModel.selectSubCategory(item, for: tab, appState: appState) }
+            onReselect: { _ in
+                withAnimation(.snappy) {
+                    proxy.scrollTo("home-top-\(HomeDisplayTab.builtin(tab).id)", anchor: .top)
+                    fabState.expandForScrollToTop(pageID: HomeDisplayTab.builtin(tab).id)
+                }
             }
         )
     }

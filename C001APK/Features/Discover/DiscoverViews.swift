@@ -200,26 +200,25 @@ public struct TopicDetailView: View {
                                     .padding(.top, 8)
                             }
                         } tabStrip: {
-                            if activeTabs.count > 1 {
-                                FloatingTabStrip(
-                                    items: activeTabs,
-                                    selection: selectedTabItem,
-                                    titleProvider: \.title,
-                                    onSelect: { option in
-                                        pagerAligner.clear()
-                                        activeTabID = option.id
-                                    },
-                                    onReselect: { option in
-                                        withAnimation(.snappy) {
-                                            proxy.scrollTo("topic-top-\(option.id)", anchor: .top)
-                                        }
-                                    }
-                                )
-                            }
+                            EmptyView()
                         }
                     }
                 }
             }
+            .bottomRightCategoryWheel(
+                items: activeTabs,
+                selection: selectedTabItem,
+                titleProvider: \.title,
+                onSelect: { option in
+                    pagerAligner.clear()
+                    activeTabID = option.id
+                },
+                onReselect: { option in
+                    withAnimation(.snappy) {
+                        proxy.scrollTo("topic-top-\(option.id)", anchor: .top)
+                    }
+                }
+            )
             .c001PageBackground()
             .navigationTitle(topic?.title.isEmpty == false ? TopicItem.cleanTitle(topic!.title) : TopicItem.cleanTitle(tag))
             .navigationBarTitleDisplayMode(.inline)
@@ -480,8 +479,7 @@ public struct TopicDetailView: View {
         let hasFailed = failedTabs.contains(tabItem.id)
         let isCurrentTab = (tabItem.id == selectedTabItem.id)
 
-        let hasStrip = activeTabs.count > 1
-        let topInsetHeight = headerScroll.topSpacerHeight(hasHeader: true, hasStrip: hasStrip)
+        let topInsetHeight = headerScroll.topSpacerHeight(hasHeader: true, hasStrip: false)
 
         return ScrollView {
             VStack(spacing: 0) {
@@ -960,26 +958,25 @@ public struct ProductDetailView: View {
                                 .padding(.top, 8)
                             }
                         } tabStrip: {
-                            if !activeChips.isEmpty {
-                                FloatingTabStrip(
-                                    items: activeChips,
-                                    selection: selectedChip,
-                                    titleProvider: \.title,
-                                    onSelect: { chip in
-                                        pagerAligner.clear()
-                                        activeTabID = chip.id
-                                    },
-                                    onReselect: { chip in
-                                        withAnimation(.snappy) {
-                                            proxy.scrollTo("product-top-\(chip.id)", anchor: .top)
-                                        }
-                                    }
-                                )
-                            }
+                            EmptyView()
                         }
                     }
                 }
             }
+            .bottomRightCategoryWheel(
+                items: activeChips,
+                selection: selectedChip,
+                titleProvider: \.title,
+                onSelect: { chip in
+                    pagerAligner.clear()
+                    activeTabID = chip.id
+                },
+                onReselect: { chip in
+                    withAnimation(.snappy) {
+                        proxy.scrollTo("product-top-\(chip.id)", anchor: .top)
+                    }
+                }
+            )
             .c001PageBackground()
             .navigationTitle(product?.title.isEmpty == false ? product!.title : (initialTitle ?? ""))
             .navigationBarTitleDisplayMode(.inline)
@@ -1122,8 +1119,7 @@ public struct ProductDetailView: View {
         let isSpecsTab = isConfigTab(id: chip.id, title: chip.title)
         let isCurrentTab = (chip.id == selectedChip.id)
 
-        let hasStrip = !activeChips.isEmpty
-        let topInsetHeight = headerScroll.topSpacerHeight(hasHeader: true, hasStrip: hasStrip)
+        let topInsetHeight = headerScroll.topSpacerHeight(hasHeader: true, hasStrip: false)
 
         return ScrollView {
             VStack(spacing: 0) {
@@ -2521,7 +2517,7 @@ public struct CollectionDetailView: View {
         let fallbackColor = CollectionCoverView.fallbackTint(hasCloud: hasCloudFolder)
 
         let hasHeader = !isLocalOnlyRoute || collection != nil || hasLocalFolder
-        let topInsetHeight = headerScroll.topSpacerHeight(hasHeader: hasHeader, hasStrip: true)
+        let topInsetHeight = headerScroll.topSpacerHeight(hasHeader: hasHeader, hasStrip: false)
 
         let colTabs = activeTabs
         let activeColIdx = colTabs.firstIndex(where: { $0.id == selectedTabID }) ?? 0
@@ -2762,19 +2758,20 @@ public struct CollectionDetailView: View {
                         .padding(.top, 8)
                     }
                                 } tabStrip: {
-                    FloatingTabStrip(
-                        items: activeTabs,
-                        selection: selectedTabItem,
-                        titleProvider: \.title,
-                        onSelect: { selectedTabID = $0.id },
-                        onReselect: { current in
-                            withAnimation(.snappy) {
-                                proxy.scrollTo("col-top-\(current.id)", anchor: .top)
-                            }
-                        }
-                    )
+                    EmptyView()
                 }
             }
+            .bottomRightCategoryWheel(
+                items: activeTabs,
+                selection: selectedTabItem,
+                titleProvider: \.title,
+                onSelect: { selectedTabID = $0.id },
+                onReselect: { current in
+                    withAnimation(.snappy) {
+                        proxy.scrollTo("col-top-\(current.id)", anchor: .top)
+                    }
+                }
+            )
             .onChange(of: scrolledTabID) { _, next in
                 if let next, next != selectedTabID {
                     selectedTabID = next

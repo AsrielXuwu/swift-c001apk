@@ -168,22 +168,23 @@ public struct UserDetailView: View {
                     headerCard
                         .padding(.top, 8)
                 } tabStrip: {
-                    FloatingTabStrip(
-                        items: visibleUserTabs,
-                        selection: tab,
-                        titleProvider: { $0.rawValue },
-                        onSelect: { selected in
-                            pendingInitialTab = nil
-                            tab = selected
-                        },
-                        onReselect: { current in
-                            withAnimation(.snappy) {
-                                proxy.scrollTo("user-top-\(current.rawValue)", anchor: .top)
-                            }
-                        }
-                    )
+                    EmptyView()
                 }
             }
+            .bottomRightCategoryWheel(
+                items: visibleUserTabs,
+                selection: tab,
+                titleProvider: { $0.rawValue },
+                onSelect: { selected in
+                    pendingInitialTab = nil
+                    tab = selected
+                },
+                onReselect: { current in
+                    withAnimation(.snappy) {
+                        proxy.scrollTo("user-top-\(current.rawValue)", anchor: .top)
+                    }
+                }
+            )
             .c001PageBackground()
             .navigationTitle(displayTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -396,7 +397,7 @@ public struct UserDetailView: View {
         ScrollView {
             VStack(spacing: 0) {
                 Color.clear
-                    .frame(height: max(0, headerScroll.topSpacerHeight(hasHeader: true, hasStrip: true)))
+                    .frame(height: max(0, headerScroll.topSpacerHeight(hasHeader: true, hasStrip: false)))
                     .id("user-top-\(item.rawValue)")
                 LazyVStack(alignment: .leading, spacing: 10) {
                     tabBody(for: item)

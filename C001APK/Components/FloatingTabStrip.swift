@@ -88,6 +88,350 @@ public struct FloatingTabStrip<Item: Identifiable & Hashable>: View where Item.I
     }
 }
 
+/// Bottom-right Pomodoro-style vertical tick wheel category switcher.
+/// Renders bare floating typography and ruler ticks with top/bottom blur fade,
+/// supporting tap switching, center tap scroll-to-top, flick scrolling, and long-press focused scrubbing.
+public struct FloatingVerticalCategoryWheel<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
+    public let items: [Item]
+    public let selection: Item?
+    public let titleProvider: (Item) -> String
+    public var onSelect: (Item) -> Void
+    public var onReselect: ((Item) -> Void)?
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var wheelPosition: CGFloat = 0
+    @State private var dragStartPosition: CGFloat = 0
+    @State private var isDragging = false
+    @State private var isFocused = false
+    @State private var pressSessionID: UUID?
+    @State private var pressMovedBeyondTap = false
+    @State private var lastDetentIndex = 0
+    @State private var focusHapticTick = 0
+    @State private var detentHapticTick = 0
+    @State private var globalFrame: CGRect = .zero
+    @GestureState private var isPressActive = false
+
+    public init(
+        items: [Item],
+        selection: Item?,
+        titleProvider: @escaping (Item) -> String,
+        onSelect: @escaping (Item) -> Void,
+        onReselect: ((Item) -> Void)? = nil
+    ) {
+        self.items = items
+        self.selection = selection
+        self.titleProvider = titleProvider
+        self.onSelect = onSelect
+        self.onReselect = onReselect
+    }
+
+    private var maxIndex: Int {
+        max(0, items.count - 1)
+    }
+
+    private var selectedIndex: Int {
+        guard !items.isEmpty else { return 0 }
+        if let selection, let idx = items.firstIndex(where: { $0.id == selection.id }) {
+            return idx
+        }
+        return 0
+    }
+
+    private var rowPitch: CGFloat {
+        isFocused ? 33 : 28
+    }
+
+    private var wheelWidth: CGFloat {
+        isFocused ? 94 : 76
+    }
+
+    private var wheelHeight: CGFloat {
+        isFocused ? 166 : 114
+    }
+
+    private var contrastShadowColor: Color {
+        colorScheme == .dark ? Color.black.opacity(0.75) : Color(.systemBackground).opacity(0.88)
+    }
+
+    private func clampedIndex(_ raw: Int) -> Int {
+        min(maxIndex, max(0, raw))
+    }
+
+    private func rubberBandPosition(_ raw: CGFloat) -> CGFloat {
+        let upper = CGFloat(maxIndex)
+        if raw < 0 {
+            return raw * 0.28
+        }
+        if raw > upper {
+            return upper + (raw - upper) * 0.28
+        }
+        return raw
+    }
+
+    private var minorTickOffsets: [CGFloat] {
+        guard items.count > 1 else { return [] }
+        let radius = isFocused ? 2.8 : 2.1
+        let minSlot = max(0, Int(floor((Double(wheelPosition) - radius) * 4.0)))
+        let maxSlot = min(maxIndex * 4, Int(ceil((Double(wheelPosition) + radius) * 4.0)))
+        guard minSlot <= maxSlot else { return [] }
+        var result: [CGFloat] = []
+        result.reserveCapacity(maxSlot - minSlot + 1)
+        for q in minSlot...maxSlot where q % 4 != 0 {
+            result.append(CGFloat(q) * 0.25)
+        }
+        return result
+    }
+
+    public var body: some View {
+        ZStack(alignment: .trailing) {
+            // Minor Pomodoro ruler ticks between category slots
+            ForEach(minorTickOffsets, id: \.self) { stepPos in
+                let dist = stepPos - wheelPosition
+                let absDist = abs(dist)
+                let opacity = max(0.0, 1.0 - Double(absDist) * (isFocused ? 0.34 : 0.44))
+                let tilt = Double(max(-52, min(52, -dist * 17)))
+                let blurRadius = max(0, (absDist - 0.45) * 1.1)
+
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(0.26 * opacity))
+                    .frame(width: isFocused ? 6 : 5, height: 1.2)
+                    .blur(radius: blurRadius)
+                    .rotation3DEffect(.degrees(tilt), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
+                    .offset(y: dist * rowPitch)
+            }
+
+            // Major category rows + major ticks
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                let dist = CGFloat(idx) - wheelPosition
+                let absDist = abs(dist)
+                let visibleLimit: CGFloat = isFocused ? 3.2 : 2.4
+                if absDist <= visibleLimit {
+                    let isHighlighted = absDist < 0.45
+                    let rowOpacity = isHighlighted
+                        ? 1.0
+                        : max(0.0, 1.0 - Double(absDist) * (isFocused ? 0.30 : 0.38))
+                    let rowScale = max(0.76, 1.0 - absDist * 0.085)
+                    let tilt = Double(max(-52, min(52, -dist * 17)))
+                    let blurRadius = max(0, (absDist - 0.35) * 1.2)
+
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        Text(titleProvider(item))
+                            .font(.system(
+                                size: isHighlighted ? (isFocused ? 13.5 : 12.5) : 11,
+                                weight: isHighlighted ? .semibold : .medium,
+                                design: .rounded
+                            ))
+                            .foregroundStyle(
+                                isHighlighted
+                                    ? AnyShapeStyle(Color.accentColor)
+                                    : AnyShapeStyle(Color.primary.opacity(0.80))
+                            )
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+
+                        Capsule(style: .continuous)
+                            .fill(isHighlighted ? Color.accentColor : Color.primary.opacity(0.38))
+                            .frame(
+                                width: isHighlighted ? (isFocused ? 16 : 13) : 8,
+                                height: isHighlighted ? 2.5 : 1.5
+                            )
+                    }
+                    .frame(width: wheelWidth - 4, alignment: .trailing)
+                    .scaleEffect(rowScale, anchor: .trailing)
+                    .opacity(rowOpacity)
+                    .blur(radius: blurRadius)
+                    .rotation3DEffect(.degrees(tilt), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
+                    .offset(y: dist * rowPitch)
+                }
+            }
+
+            // Subtle focal indicator dot anchored at vertical center
+            Circle()
+                .fill(Color.accentColor.opacity(isFocused ? 0.95 : 0.72))
+                .frame(width: isFocused ? 4 : 3, height: isFocused ? 4 : 3)
+                .offset(x: 4)
+        }
+        .frame(width: wheelWidth, height: wheelHeight, alignment: .trailing)
+        .shadow(color: contrastShadowColor, radius: 3, x: 0, y: 0)
+        .shadow(color: contrastShadowColor, radius: 1.2, x: 0, y: 0)
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .black.opacity(0.55), location: 0.14),
+                    .init(color: .black, location: 0.30),
+                    .init(color: .black, location: 0.70),
+                    .init(color: .black.opacity(0.55), location: 0.86),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .scaleEffect(isFocused ? 1.08 : 1.0, anchor: .bottomTrailing)
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGRect.self) { geo in
+            geo.frame(in: .global)
+        } action: { _, newFrame in
+            globalFrame = newFrame
+        }
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($isPressActive) { _, state, _ in
+                    state = true
+                }
+                .onChanged { value in
+                    if !isDragging {
+                        isDragging = true
+                        pressMovedBeyondTap = false
+                        dragStartPosition = wheelPosition
+                        lastDetentIndex = clampedIndex(Int(round(wheelPosition)))
+                        pressSessionID = UUID()
+                    }
+                    let moved = hypot(value.translation.width, value.translation.height)
+                    if moved >= 6 {
+                        pressMovedBeyondTap = true
+                        if !isFocused {
+                            pressSessionID = nil
+                        }
+                        let rawPos = dragStartPosition - (value.translation.height / rowPitch)
+                        let nextPos = rubberBandPosition(rawPos)
+                        wheelPosition = nextPos
+                        let nearest = clampedIndex(Int(round(nextPos)))
+                        if nearest != lastDetentIndex {
+                            lastDetentIndex = nearest
+                            detentHapticTick &+= 1
+                        }
+                    }
+                }
+                .onEnded { value in
+                    pressSessionID = nil
+                    let moved = hypot(value.translation.width, value.translation.height)
+                    let currentIdx = selectedIndex
+                    let wasFocused = isFocused
+                    isDragging = false
+
+                    let targetIdx: Int
+                    if moved < 6 {
+                        if wasFocused {
+                            targetIdx = currentIdx
+                        } else {
+                            let tapOffsetY = value.location.y - globalFrame.midY
+                            let delta = Int((tapOffsetY / rowPitch).rounded())
+                            targetIdx = clampedIndex(currentIdx + delta)
+                            if targetIdx == currentIdx {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                    isFocused = false
+                                    wheelPosition = CGFloat(targetIdx)
+                                }
+                                if items.indices.contains(targetIdx) {
+                                    onReselect?(items[targetIdx])
+                                }
+                                return
+                            }
+                            detentHapticTick &+= 1
+                        }
+                    } else {
+                        let velocityLead = max(-rowPitch * 2.5, min(rowPitch * 2.5, value.predictedEndTranslation.height - value.translation.height))
+                        let projectedPos = wheelPosition - (velocityLead * 0.45) / rowPitch
+                        targetIdx = clampedIndex(Int(projectedPos.rounded()))
+                    }
+
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                        isFocused = false
+                        wheelPosition = CGFloat(targetIdx)
+                    }
+                    lastDetentIndex = targetIdx
+                    if targetIdx != currentIdx, items.indices.contains(targetIdx) {
+                        onSelect(items[targetIdx])
+                    }
+                }
+        )
+        .task(id: pressSessionID) {
+            guard pressSessionID != nil else { return }
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, isPressActive, isDragging, !pressMovedBeyondTap else { return }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                isFocused = true
+            }
+            focusHapticTick &+= 1
+        }
+        .onChange(of: isPressActive) { _, active in
+            if !active && isDragging {
+                pressSessionID = nil
+                isDragging = false
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                    isFocused = false
+                    wheelPosition = CGFloat(selectedIndex)
+                }
+            }
+        }
+        .onAppear {
+            let idx = selectedIndex
+            wheelPosition = CGFloat(idx)
+            lastDetentIndex = idx
+        }
+        .onChange(of: selection?.id) { _, _ in
+            guard !isDragging else { return }
+            let idx = selectedIndex
+            lastDetentIndex = idx
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                wheelPosition = CGFloat(idx)
+            }
+        }
+        .onChange(of: items.map(\.id)) { _, _ in
+            guard !isDragging else { return }
+            let idx = selectedIndex
+            lastDetentIndex = idx
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                wheelPosition = CGFloat(idx)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: detentHapticTick)
+        .sensoryFeedback(.impact(weight: .medium), trigger: focusHapticTick)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("分类切换滚轮")
+        .accessibilityValue(items.indices.contains(selectedIndex) ? titleProvider(items[selectedIndex]) : "")
+    }
+}
+
+public extension View {
+    /// Attaches a bottom-right vertical category wheel overlay with smooth cloud insertion/removal animations.
+    func bottomRightCategoryWheel<Item: Identifiable & Hashable>(
+        isVisible: Bool = true,
+        items: [Item],
+        selection: Item?,
+        titleProvider: @escaping (Item) -> String,
+        onSelect: @escaping (Item) -> Void,
+        onReselect: ((Item) -> Void)? = nil
+    ) -> some View where Item.ID: Hashable {
+        let shouldShow = isVisible && items.count > 1
+        return self
+            .overlay(alignment: .bottomTrailing) {
+                Group {
+                    if shouldShow {
+                        FloatingVerticalCategoryWheel(
+                            items: items,
+                            selection: selection,
+                            titleProvider: titleProvider,
+                            onSelect: onSelect,
+                            onReselect: onReselect
+                        )
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 12)
+                        .transition(
+                            .opacity
+                                .combined(with: .scale(scale: 0.82, anchor: .bottomTrailing))
+                                .combined(with: .offset(y: 10))
+                        )
+                    }
+                }
+                .animation(.spring(response: 0.36, dampingFraction: 0.85), value: shouldShow)
+            }
+    }
+}
+
 
 private struct ToolbarContainerWidthKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
