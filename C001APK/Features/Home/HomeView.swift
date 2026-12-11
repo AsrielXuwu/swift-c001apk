@@ -17,6 +17,8 @@ public struct HomeView: View {
     @State private var holdReleaseTask: Task<Void, Never>?
     @State private var avatarLongPressHapticTick = 0
     @State private var menuAvatarsByUID: [String: UIImage] = [:]
+    @State private var isWheelFocused = false
+    @State private var homeContainerHeight: CGFloat = 680
 
     public init() {}
 
@@ -43,6 +45,9 @@ public struct HomeView: View {
             return resolvedInitialTab
         }()
         let activeDisplayIndex = displayTabs.firstIndex(of: activeDisplayTab) ?? 0
+        let shouldPreserveTabInset = !appState.homeNavigationPath.isEmpty || isHoldingTabInsetForReturn || appState.isTabBarHidden(for: .home)
+        let missingTabInset = shouldPreserveTabInset ? max(0, lastRootBottomInset - currentSafeAreaBottom) : 0
+        let wheelKey = activeWheelKey(for: activeDisplayTab)
 
         ScrollViewReader { proxy in
             homeHorizontalPager(
@@ -76,16 +81,44 @@ public struct HomeView: View {
                     }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { geo in
+                geo.size.height
+            } action: { _, newHeight in
+                if newHeight > 1 {
+                    homeContainerHeight = newHeight
+                }
+            }
+            .onChange(of: wheelKey) { _, _ in
+                if isWheelFocused {
+                    isWheelFocused = false
+                }
+            }
             .onDisappear {
                 holdReleaseTask?.cancel()
                 holdReleaseTask = nil
+                isWheelFocused = false
             }
             .overlay(alignment: .bottomTrailing) {
-                let shouldPreserveTabInset = !appState.homeNavigationPath.isEmpty || isHoldingTabInsetForReturn || appState.isTabBarHidden(for: .home)
-                let missingTabInset = shouldPreserveTabInset ? max(0, lastRootBottomInset - currentSafeAreaBottom) : 0
-                let wheelKey = activeWheelKey(for: activeDisplayTab)
-
-                VStack(alignment: .trailing, spacing: 10) {
+                if !appState.settings.hideHomePublishButton {
+                    HomePublishFAB(fabState: fabState) {
+                        if appState.accounts.isLoggedIn {
+                            appState.composeMode = .newFeed
+                        } else {
+                            appState.showLoginSheet = true
+                        }
+                    }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12 + missingTabInset)
+                }
+            }
+            .overlay {
+                if !wheelKey.isEmpty {
+                    CategoryWheelFocusScrim(isFocused: isWheelFocused)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                let wheelBottomInset = 12 + missingTabInset + (appState.settings.hideHomePublishButton ? 0 : 54)
+                Group {
                     if !wheelKey.isEmpty {
                         homeBottomWheel(for: activeDisplayTab, proxy: proxy)
                             .transition(
@@ -94,20 +127,10 @@ public struct HomeView: View {
                                     .combined(with: .offset(y: 10))
                             )
                     }
-
-                    if !appState.settings.hideHomePublishButton {
-                        HomePublishFAB(fabState: fabState) {
-                            if appState.accounts.isLoggedIn {
-                                appState.composeMode = .newFeed
-                            } else {
-                                appState.showLoginSheet = true
-                            }
-                        }
-                    }
                 }
                 .animation(.spring(response: 0.36, dampingFraction: 0.85), value: wheelKey)
                 .padding(.trailing, 16)
-                .padding(.bottom, 12 + missingTabInset)
+                .padding(.bottom, wheelBottomInset)
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -388,6 +411,7 @@ public struct HomeView: View {
             selection: followViewModel.segment,
             titleProvider: { $0.rawValue },
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
+            maxExpandedHeight: homeContainerHeight,
             onSelect: { seg in
                 withAnimation(.snappy(duration: 0.24)) {
                     followViewModel.segment = seg
@@ -398,6 +422,9 @@ public struct HomeView: View {
                     proxy.scrollTo("follow-top-\(seg.rawValue)", anchor: .top)
                     fabState.expandForScrollToTop(pageID: "follow-\(seg.rawValue)")
                 }
+            },
+            onFocusChanged: { focused in
+                isWheelFocused = focused
             },
             onExpandFromEdge: {
                 fabState.expandWheel(pageID: "follow-\(followViewModel.segment.rawValue)")
@@ -411,6 +438,7 @@ public struct HomeView: View {
             selection: viewModel.selectedSubCategoryByTab[tab],
             titleProvider: \.title,
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
+            maxExpandedHeight: homeContainerHeight,
             onSelect: { item in
                 fabState.expandForScrollToTop(pageID: HomeDisplayTab.builtin(tab).id)
                 Task { await viewModel.selectSubCategory(item, for: tab, appState: appState) }
@@ -420,6 +448,9 @@ public struct HomeView: View {
                     proxy.scrollTo("home-top-\(HomeDisplayTab.builtin(tab).id)", anchor: .top)
                     fabState.expandForScrollToTop(pageID: HomeDisplayTab.builtin(tab).id)
                 }
+            },
+            onFocusChanged: { focused in
+                isWheelFocused = focused
             },
             onExpandFromEdge: {
                 fabState.expandWheel(pageID: HomeDisplayTab.builtin(tab).id)

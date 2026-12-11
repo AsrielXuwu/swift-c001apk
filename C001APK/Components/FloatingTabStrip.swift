@@ -1,5 +1,3 @@
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import Observation
 import SwiftUI
 import UIKit
@@ -90,28 +88,41 @@ public struct FloatingTabStrip<Item: Identifiable & Hashable>: View where Item.I
     }
 }
 
-/// Bottom-centered UIKit 120Hz horizontal cylindrical Pomodoro tick-wheel category switcher.
-/// Renders bare floating typography and ruler ticks with left/right blur fade,
-/// supporting tap switching, center tap scroll-to-top, inertial flick scrolling, and long-press focused scrubbing.
+/// Bottom-trailing UIKit 120Hz vertical Pomodoro tick-wheel category switcher.
+/// Renders bare floating typography and ruler ticks with crisp opacity attenuation,
+/// supporting tap switching, center tap scroll-to-top, inertial flick scrolling,
+/// full-list long-press focus scrubbing, and seamless right-edge indicator morphing.
 public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepresentable where Item.ID: Hashable {
     public let items: [Item]
     public let selection: Item?
     public let titleProvider: (Item) -> String
+    public let isEdgeMinimized: Bool
+    public let maxExpandedHeight: CGFloat
     public var onSelect: (Item) -> Void
     public var onReselect: ((Item) -> Void)?
+    public var onFocusChanged: ((Bool) -> Void)?
+    public var onExpandFromEdge: (() -> Void)?
 
     public init(
         items: [Item],
         selection: Item?,
         titleProvider: @escaping (Item) -> String,
+        isEdgeMinimized: Bool = false,
+        maxExpandedHeight: CGFloat = 520,
         onSelect: @escaping (Item) -> Void,
-        onReselect: ((Item) -> Void)? = nil
+        onReselect: ((Item) -> Void)? = nil,
+        onFocusChanged: ((Bool) -> Void)? = nil,
+        onExpandFromEdge: (() -> Void)? = nil
     ) {
         self.items = items
         self.selection = selection
         self.titleProvider = titleProvider
+        self.isEdgeMinimized = isEdgeMinimized
+        self.maxExpandedHeight = maxExpandedHeight
         self.onSelect = onSelect
         self.onReselect = onReselect
+        self.onFocusChanged = onFocusChanged
+        self.onExpandFromEdge = onExpandFromEdge
     }
 
     private var selectedIndex: Int {
@@ -128,29 +139,36 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
 
     public func makeUIView(context: Context) -> WheelHostView {
         let view = WheelHostView()
+        view.maxExpandedHeight = maxExpandedHeight
         context.coordinator.attach(to: view)
         syncCoordinator(context.coordinator)
         let titles = items.map(titleProvider)
         let ids = items.map(\.id).map { AnyHashable($0) }
         view.configure(itemIDs: ids, titles: titles, selectedIndex: selectedIndex, animated: false)
+        view.setEdgeMinimized(isEdgeMinimized, animated: false)
         return view
     }
 
     public func updateUIView(_ uiView: WheelHostView, context: Context) {
         syncCoordinator(context.coordinator)
+        uiView.maxExpandedHeight = maxExpandedHeight
         let titles = items.map(titleProvider)
         let ids = items.map(\.id).map { AnyHashable($0) }
         uiView.configure(itemIDs: ids, titles: titles, selectedIndex: selectedIndex, animated: true)
+        uiView.setEdgeMinimized(isEdgeMinimized, animated: true)
     }
 
     public static func dismantleUIView(_ uiView: WheelHostView, coordinator: Coordinator) {
         coordinator.cancelFocusCollapse()
+        uiView.stopAnimations()
     }
 
     private func syncCoordinator(_ coordinator: Coordinator) {
         coordinator.latestItems = items
         coordinator.onSelectCallback = onSelect
         coordinator.onReselectCallback = onReselect
+        coordinator.onFocusChangedCallback = onFocusChanged
+        coordinator.onExpandFromEdgeCallback = onExpandFromEdge
         coordinator.onSelectIndex = { [weak coordinator] idx in
             guard let coordinator, coordinator.latestItems.indices.contains(idx) else { return }
             coordinator.onSelectCallback?(coordinator.latestItems[idx])
@@ -166,15 +184,22 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         var latestItems: [Item] = []
         var onSelectCallback: ((Item) -> Void)?
         var onReselectCallback: ((Item) -> Void)?
+        var onFocusChangedCallback: ((Bool) -> Void)?
+        var onExpandFromEdgeCallback: (() -> Void)?
         var onSelectIndex: ((Int) -> Void)?
         var onReselectIndex: ((Int) -> Void)?
 
         weak var hostView: WheelHostView?
+        private var edgeTapGesture: UITapGestureRecognizer?
+        private var edgePanGesture: EdgeSummonPanGestureRecognizer?
+
         private let selectionFeedback = UISelectionFeedbackGenerator()
         private let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
         private var lastDetentIndex = 0
         private var isLongPressing = false
-        private var longPressLastY: CGFloat = 0
+        private var longPressStartY: CGFloat = 0
+        private var longPressDidMoveInFocus = false
+        private var didSummonDuringEdgePan = false
         private var focusCollapseTask: Task<Void, Never>?
 
         func cancelFocusCollapse() {
@@ -192,7 +217,8 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
                 guard !self.isLongPressing,
                       !hostView.scrollView.isDragging,
                       !hostView.scrollView.isDecelerating else { return }
-                hostView.setFocused(false, animated: true)
+                hostView.setFocused(false, previewIndex: hostView.committedIndex, animated: true)
+                self.onFocusChangedCallback?(false)
             }
         }
 
@@ -211,6 +237,37 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
             tap.cancelsTouchesInView = false
             tap.delegate = self
             view.scrollView.addGestureRecognizer(tap)
+
+            let edgeTap = UITapGestureRecognizer(target: self, action: #selector(handleEdgeTap(_:)))
+            edgeTap.cancelsTouchesInView = false
+            edgeTap.delegate = self
+            view.addGestureRecognizer(edgeTap)
+            edgeTapGesture = edgeTap
+
+            let edgePan = EdgeSummonPanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
+            edgePan.cancelsTouchesInView = true
+            edgePan.delegate = self
+            view.addGestureRecognizer(edgePan)
+            edgePanGesture = edgePan
+
+            view.onEdgeStateSync = { [weak self] minimized in
+                self?.edgeTapGesture?.isEnabled = minimized
+                self?.edgePanGesture?.isEnabled = minimized
+            }
+            view.onFocusForcedReset = { [weak self] in
+                self?.cancelFocusCollapse()
+                self?.isLongPressing = false
+                self?.longPressDidMoveInFocus = false
+                self?.onFocusChangedCallback?(false)
+            }
+        }
+
+        public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let hostView else { return true }
+            if gestureRecognizer === edgeTapGesture || gestureRecognizer === edgePanGesture {
+                return hostView.isEdgeMinimized && !hostView.isDialFocused
+            }
+            return !hostView.isEdgeMinimized
         }
 
         public func gestureRecognizer(
@@ -218,50 +275,97 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
             guard let hostView else { return false }
+            if gestureRecognizer === edgePanGesture || otherGestureRecognizer === edgePanGesture {
+                return false
+            }
+            if gestureRecognizer === edgeTapGesture || otherGestureRecognizer === edgeTapGesture {
+                return otherGestureRecognizer === edgePanGesture || gestureRecognizer === edgePanGesture
+            }
             return otherGestureRecognizer === hostView.scrollView.panGestureRecognizer
                 || gestureRecognizer === hostView.scrollView.panGestureRecognizer
         }
 
+        @objc private func handleEdgeTap(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, let hostView, hostView.isEdgeMinimized else { return }
+            triggerEdgeSummon()
+        }
+
+        @objc private func handleEdgePan(_ gesture: UIPanGestureRecognizer) {
+            guard let hostView, hostView.isEdgeMinimized else { return }
+            switch gesture.state {
+            case .began:
+                didSummonDuringEdgePan = false
+                selectionFeedback.prepare()
+            case .changed:
+                guard !didSummonDuringEdgePan else { return }
+                let translation = gesture.translation(in: hostView)
+                let velocity = gesture.velocity(in: hostView)
+                if translation.x <= -7 || abs(translation.y) >= 12 || (velocity.x < -120 && abs(velocity.x) > abs(velocity.y)) {
+                    didSummonDuringEdgePan = true
+                    triggerEdgeSummon()
+                }
+            case .ended, .cancelled, .failed:
+                didSummonDuringEdgePan = false
+            default:
+                break
+            }
+        }
+
+        private func triggerEdgeSummon() {
+            selectionFeedback.prepare()
+            selectionFeedback.selectionChanged()
+            onExpandFromEdgeCallback?()
+        }
+
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-            guard let hostView else { return }
+            guard let hostView, !hostView.isEdgeMinimized else { return }
             let location = gesture.location(in: hostView)
             switch gesture.state {
             case .began:
                 cancelFocusCollapse()
                 isLongPressing = true
-                longPressLastY = location.y
-                lastDetentIndex = hostView.clampedIndex(Int(round(hostView.currentContinuousIndex)))
+                longPressStartY = location.y
+                longPressDidMoveInFocus = false
+                let anchorIdx = hostView.clampedIndex(Int(round(hostView.currentContinuousIndex)))
+                lastDetentIndex = anchorIdx
+                hostView.scrollToIndex(anchorIdx, animated: false)
                 impactFeedback.prepare()
                 selectionFeedback.prepare()
                 impactFeedback.impactOccurred()
-                hostView.setFocused(true, animated: true)
+                hostView.setFocused(true, previewIndex: anchorIdx, animated: true)
+                onFocusChangedCallback?(true)
             case .changed:
-                let deltaY = location.y - longPressLastY
-                longPressLastY = location.y
-                if !hostView.scrollView.isDragging {
-                    hostView.applyContinuousDragDelta(deltaY)
+                guard hostView.isDialFocused else { return }
+                if !longPressDidMoveInFocus && abs(location.y - longPressStartY) >= 8 {
+                    longPressDidMoveInFocus = true
+                }
+                guard longPressDidMoveInFocus else { return }
+                let idx = hostView.expandedItemIndex(atY: location.y)
+                if idx != hostView.focusedPreviewIndex {
+                    hostView.updateFocusedPreviewIndex(idx)
+                    if idx != lastDetentIndex {
+                        lastDetentIndex = idx
+                        selectionFeedback.selectionChanged()
+                        selectionFeedback.prepare()
+                    }
                 }
             case .ended, .cancelled, .failed:
                 isLongPressing = false
-                if !hostView.scrollView.isDragging && !hostView.scrollView.isDecelerating {
-                    let target = hostView.snapToNearestItem(animated: true)
-                    let targetY = CGFloat(target) * hostView.scrollStep
-                    let needsSnapAnimation = abs(hostView.scrollView.contentOffset.y - targetY) > 0.5
-                    if target != hostView.committedIndex {
-                        hostView.committedIndex = target
-                        onSelectIndex?(target)
-                    }
-                    if !needsSnapAnimation {
-                        scheduleFocusCollapseIfIdle()
-                    }
+                let target = hostView.focusedPreviewIndex ?? hostView.clampedIndex(Int(round(hostView.currentContinuousIndex)))
+                longPressDidMoveInFocus = false
+                hostView.scrollToIndex(target, animated: false)
+                if target != hostView.committedIndex {
+                    hostView.committedIndex = target
+                    onSelectIndex?(target)
                 }
+                scheduleFocusCollapseIfIdle()
             default:
                 break
             }
         }
 
         @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-            guard gesture.state == .ended, let hostView, !isLongPressing else { return }
+            guard gesture.state == .ended, let hostView, !hostView.isEdgeMinimized, !isLongPressing else { return }
             cancelFocusCollapse()
             let tapPoint = gesture.location(in: hostView.stageView)
             guard let tappedIndex = hostView.nearestVisibleItemIndex(toY: tapPoint.y) else { return }
@@ -288,7 +392,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
             let contIdx = hostView.currentContinuousIndex
             hostView.layoutWheel(continuousIndex: contIdx)
 
-            if scrollView.isDragging || scrollView.isDecelerating || isLongPressing {
+            if scrollView.isDragging || scrollView.isDecelerating {
                 let nearest = hostView.clampedIndex(Int(round(contIdx)))
                 if nearest != lastDetentIndex {
                     lastDetentIndex = nearest
@@ -343,12 +447,24 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
 }
 
 @MainActor
-public final class WheelHostView: UIView {
-    private static let blurCIContext = CIContext(options: [.useSoftwareRenderer: false])
+private final class EdgeSummonPanGestureRecognizer: UIPanGestureRecognizer {
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
 
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
+        preventedGestureRecognizer is UIPanGestureRecognizer
+    }
+}
+
+@MainActor
+public final class WheelHostView: UIView {
     let scrollView = UIScrollView()
     let stageView = UIView()
-    private let maskGradient = CAGradientLayer()
+    private let edgeIndicatorView = UIView()
+    private let edgeTopTick = UIView()
+    private let edgeMainPill = UIView()
+    private let edgeBottomTick = UIView()
     private let centerPointerDot = UIView()
 
     private var itemViews: [WheelItemView] = []
@@ -357,7 +473,21 @@ public final class WheelHostView: UIView {
     private var currentTitles: [String] = []
     private var didInitialAlign = false
     private var lastBoundsSize: CGSize = .zero
+
     private(set) var isDialFocused = false
+    private(set) var isEdgeMinimized = false
+    private(set) var focusedPreviewIndex: Int?
+    var maxExpandedHeight: CGFloat = 520
+
+    var onEdgeStateSync: ((Bool) -> Void)?
+    var onFocusForcedReset: (() -> Void)?
+
+    private var focusProgress: CGFloat = 0
+    private var focusVelocity: CGFloat = 0
+    private var edgeMorphProgress: CGFloat = 0
+    private var edgeMorphVelocity: CGFloat = 0
+    private var springDisplayLink: CADisplayLink?
+    private var lastSpringTimestamp: CFTimeInterval = 0
 
     let scrollStep: CGFloat = 29
     var committedIndex: Int = 0
@@ -366,6 +496,17 @@ public final class WheelHostView: UIView {
     var currentContinuousIndex: CGFloat {
         guard scrollStep > 0 else { return 0 }
         return scrollView.contentOffset.y / scrollStep
+    }
+
+    private var expandedStep: CGFloat {
+        guard itemCount > 1 else { return scrollStep }
+        let usableSpan = max(140, maxExpandedHeight - 200)
+        return max(20, min(34, usableSpan / CGFloat(itemCount - 1)))
+    }
+
+    private var expandedContainerHeight: CGFloat {
+        guard itemCount > 0 else { return 142 }
+        return max(142, CGFloat(max(0, itemCount - 1)) * expandedStep + 56)
     }
 
     override init(frame: CGRect) {
@@ -387,30 +528,29 @@ public final class WheelHostView: UIView {
         stageView.backgroundColor = .clear
         stageView.isUserInteractionEnabled = false
         stageView.clipsToBounds = false
-        stageView.layer.anchorPoint = CGPoint(x: 1.0, y: 1.0)
+        stageView.layer.anchorPoint = CGPoint(x: 1.0, y: 0.5)
         addSubview(stageView)
 
-        maskGradient.startPoint = CGPoint(x: 0.5, y: 0)
-        maskGradient.endPoint = CGPoint(x: 0.5, y: 1)
-        maskGradient.colors = [
-            UIColor.clear.cgColor,
-            UIColor.black.withAlphaComponent(0.50).cgColor,
-            UIColor.black.cgColor,
-            UIColor.black.cgColor,
-            UIColor.black.withAlphaComponent(0.50).cgColor,
-            UIColor.clear.cgColor
-        ]
-        maskGradient.locations = [0.0, 0.14, 0.30, 0.70, 0.86, 1.0]
-        stageView.layer.mask = maskGradient
-
-        centerPointerDot.layer.cornerRadius = 2
-        centerPointerDot.backgroundColor = tintColor.withAlphaComponent(0.85)
+        centerPointerDot.layer.cornerRadius = 2.25
+        centerPointerDot.backgroundColor = tintColor.withAlphaComponent(0.82)
         stageView.addSubview(centerPointerDot)
 
+        edgeIndicatorView.backgroundColor = .clear
+        edgeIndicatorView.isUserInteractionEnabled = false
+        edgeIndicatorView.layer.anchorPoint = CGPoint(x: 1.0, y: 0.5)
+        edgeIndicatorView.isHidden = true
+        addSubview(edgeIndicatorView)
+
+        edgeTopTick.layer.cornerRadius = 1.5
+        edgeMainPill.layer.cornerRadius = 2.5
+        edgeBottomTick.layer.cornerRadius = 1.5
+        edgeIndicatorView.addSubview(edgeTopTick)
+        edgeIndicatorView.addSubview(edgeMainPill)
+        edgeIndicatorView.addSubview(edgeBottomTick)
+        updateEdgeIndicatorColors()
+
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (selfView: WheelHostView, _) in
-            for itemView in selfView.itemViews {
-                itemView.invalidateBlurSnapshot()
-            }
+            selfView.updateEdgeIndicatorColors()
             selfView.layoutWheel(continuousIndex: selfView.currentContinuousIndex)
         }
     }
@@ -423,7 +563,38 @@ public final class WheelHostView: UIView {
     public override func tintColorDidChange() {
         super.tintColorDidChange()
         centerPointerDot.backgroundColor = tintColor.withAlphaComponent(isDialFocused ? 1.0 : 0.82)
+        updateEdgeIndicatorColors()
         layoutWheel(continuousIndex: currentContinuousIndex)
+    }
+
+    private func updateEdgeIndicatorColors() {
+        let minorColor = UIColor.secondaryLabel.resolvedColor(with: traitCollection).withAlphaComponent(0.52)
+        edgeTopTick.backgroundColor = minorColor
+        edgeBottomTick.backgroundColor = minorColor
+        edgeMainPill.backgroundColor = tintColor.withAlphaComponent(0.88)
+    }
+
+    public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if isEdgeMinimized && !isDialFocused {
+            let hitRect = CGRect(x: bounds.width - 46, y: bounds.midY - 52, width: 64, height: 104)
+            return hitRect.contains(point)
+        }
+        if isDialFocused {
+            let expandExtra = max(0, expandedContainerHeight - bounds.height)
+            let focusRect = CGRect(
+                x: -36,
+                y: -expandExtra - 20,
+                width: bounds.width + 54,
+                height: bounds.height + expandExtra + 36
+            )
+            return focusRect.contains(point)
+        }
+        return bounds.insetBy(dx: -8, dy: -4).contains(point)
+    }
+
+    func stopAnimations() {
+        springDisplayLink?.invalidate()
+        springDisplayLink = nil
     }
 
     func clampedIndex(_ raw: Int) -> Int {
@@ -435,6 +606,10 @@ public final class WheelHostView: UIView {
         let clampedSel = itemIDs.isEmpty ? 0 : max(0, min(itemIDs.count - 1, selectedIndex))
         let listChanged = (itemIDs != currentItemIDs || titles != currentTitles)
         if listChanged {
+            if isDialFocused {
+                setFocused(false, previewIndex: clampedSel, animated: false)
+                onFocusForcedReset?()
+            }
             currentItemIDs = itemIDs
             currentTitles = titles
             rebuildSubviews()
@@ -448,8 +623,10 @@ public final class WheelHostView: UIView {
             layoutWheel(continuousIndex: CGFloat(clampedSel))
         } else if committedIndex != clampedSel {
             committedIndex = clampedSel
-            if !scrollView.isDragging && !scrollView.isDecelerating {
+            if !scrollView.isDragging && !scrollView.isDecelerating && !isDialFocused {
                 scrollToIndex(clampedSel, animated: animated && didInitialAlign)
+            } else {
+                layoutWheel(continuousIndex: currentContinuousIndex)
             }
         }
     }
@@ -466,7 +643,6 @@ public final class WheelHostView: UIView {
             itemViews.append(itemView)
         }
 
-        // Pre-allocate minor tick pool (3 minor ticks per visible gap across ~6 visible slots)
         let poolCount = currentTitles.count > 1 ? 24 : 0
         for _ in 0..<poolCount {
             let tick = UIView()
@@ -490,12 +666,19 @@ public final class WheelHostView: UIView {
         super.layoutSubviews()
         scrollView.frame = bounds
 
-        let savedTransform = stageView.transform
+        let savedStageTransform = stageView.transform
         stageView.transform = .identity
         stageView.frame = bounds
-        maskGradient.frame = stageView.bounds
-        centerPointerDot.frame = CGRect(x: bounds.width - 4, y: bounds.midY - 2, width: 4, height: 4)
-        stageView.transform = savedTransform
+        centerPointerDot.frame = CGRect(x: bounds.width - 4.5, y: bounds.midY - 2.25, width: 4.5, height: 4.5)
+        stageView.transform = savedStageTransform
+
+        let savedEdgeTransform = edgeIndicatorView.transform
+        edgeIndicatorView.transform = .identity
+        edgeIndicatorView.frame = CGRect(x: bounds.width + 11 - 18, y: bounds.midY - 38, width: 18, height: 76)
+        edgeTopTick.frame = CGRect(x: 14, y: 6, width: 3, height: 7)
+        edgeMainPill.frame = CGRect(x: 13, y: 17, width: 5, height: 42)
+        edgeBottomTick.frame = CGRect(x: 14, y: 63, width: 3, height: 7)
+        edgeIndicatorView.transform = savedEdgeTransform
 
         let sizeChanged = bounds.size != lastBoundsSize
         lastBoundsSize = bounds.size
@@ -507,30 +690,135 @@ public final class WheelHostView: UIView {
                 didInitialAlign = true
             }
         }
+        applyEdgeMorphVisuals()
         layoutWheel(continuousIndex: currentContinuousIndex)
     }
 
-    func setFocused(_ focused: Bool, animated: Bool) {
-        guard isDialFocused != focused else { return }
-        isDialFocused = focused
-        let targetTransform = focused ? CGAffineTransform(scaleX: 1.18, y: 1.18) : .identity
-        let apply = {
-            self.stageView.transform = targetTransform
-            self.centerPointerDot.backgroundColor = self.tintColor.withAlphaComponent(focused ? 1.0 : 0.82)
-            self.centerPointerDot.transform = focused ? CGAffineTransform(scaleX: 1.25, y: 1.25) : .identity
+    func setEdgeMinimized(_ minimized: Bool, animated: Bool) {
+        if minimized && isDialFocused {
+            setFocused(false, previewIndex: committedIndex, animated: animated)
+            onFocusForcedReset?()
         }
+        guard isEdgeMinimized != minimized || (!animated && abs(edgeMorphProgress - (minimized ? 1 : 0)) > 0.001) else {
+            return
+        }
+        isEdgeMinimized = minimized
+        scrollView.isUserInteractionEnabled = !minimized
+        onEdgeStateSync?(minimized)
+
         if animated {
-            UIView.animate(
-                withDuration: 0.28,
-                delay: 0,
-                usingSpringWithDamping: 0.76,
-                initialSpringVelocity: 0.4,
-                options: [.allowUserInteraction, .beginFromCurrentState],
-                animations: apply
-            )
+            ensureSpringDisplayLinkRunning()
         } else {
-            apply()
+            edgeMorphProgress = minimized ? 1 : 0
+            edgeMorphVelocity = 0
+            applyEdgeMorphVisuals()
         }
+    }
+
+    func setFocused(_ focused: Bool, previewIndex: Int? = nil, animated: Bool) {
+        if let previewIndex {
+            focusedPreviewIndex = clampedIndex(previewIndex)
+        } else if focused && focusedPreviewIndex == nil {
+            focusedPreviewIndex = clampedIndex(Int(round(currentContinuousIndex)))
+        } else if !focused {
+            focusedPreviewIndex = nil
+        }
+
+        let targetFocus: CGFloat = focused ? 1 : 0
+        guard isDialFocused != focused || (!animated && abs(focusProgress - targetFocus) > 0.001) else {
+            layoutWheel(continuousIndex: currentContinuousIndex)
+            return
+        }
+        isDialFocused = focused
+
+        if animated {
+            ensureSpringDisplayLinkRunning()
+        } else {
+            focusProgress = targetFocus
+            focusVelocity = 0
+            layoutWheel(continuousIndex: currentContinuousIndex)
+        }
+    }
+
+    func updateFocusedPreviewIndex(_ index: Int) {
+        let clamped = clampedIndex(index)
+        guard focusedPreviewIndex != clamped else { return }
+        focusedPreviewIndex = clamped
+        layoutWheel(continuousIndex: currentContinuousIndex)
+    }
+
+    private func ensureSpringDisplayLinkRunning() {
+        guard springDisplayLink == nil else { return }
+        lastSpringTimestamp = 0
+        let link = CADisplayLink(target: self, selector: #selector(stepSprings(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        springDisplayLink = link
+    }
+
+    @objc private func stepSprings(_ link: CADisplayLink) {
+        if lastSpringTimestamp == 0 {
+            lastSpringTimestamp = link.timestamp
+            return
+        }
+        let dt = min(1.0 / 30.0, max(1.0 / 240.0, link.timestamp - lastSpringTimestamp))
+        lastSpringTimestamp = link.timestamp
+
+        let focusTarget: CGFloat = isDialFocused ? 1 : 0
+        let edgeTarget: CGFloat = isEdgeMinimized ? 1 : 0
+
+        let focusSettled = stepDampedSpring(value: &focusProgress, velocity: &focusVelocity, target: focusTarget, stiffness: 320, damping: 30, dt: dt)
+        let edgeSettled = stepDampedSpring(value: &edgeMorphProgress, velocity: &edgeMorphVelocity, target: edgeTarget, stiffness: 340, damping: 31, dt: dt)
+
+        applyEdgeMorphVisuals()
+        layoutWheel(continuousIndex: currentContinuousIndex)
+
+        if focusSettled && edgeSettled {
+            stopAnimations()
+        }
+    }
+
+    private func stepDampedSpring(
+        value: inout CGFloat,
+        velocity: inout CGFloat,
+        target: CGFloat,
+        stiffness: CGFloat,
+        damping: CGFloat,
+        dt: CGFloat
+    ) -> Bool {
+        let displacement = value - target
+        let acceleration = -stiffness * displacement - damping * velocity
+        velocity += acceleration * dt
+        value += velocity * dt
+
+        if abs(value - target) < 0.001 && abs(velocity) < 0.005 {
+            value = target
+            velocity = 0
+            return true
+        }
+        return false
+    }
+
+    private func applyEdgeMorphVisuals() {
+        let p = max(0, min(1.15, edgeMorphProgress))
+        let clampedP = max(0, min(1, p))
+
+        // Wheel smoothly condenses horizontally and vertically toward its right-center edge into the edge indicator.
+        let stageScaleX = max(0.14, 1.0 - 0.82 * p)
+        let stageScaleY = max(0.45, 1.0 - 0.44 * p)
+        let stageTx = 11.0 * p
+        let stageAlpha = max(0, min(1, 1.0 - pow(clampedP, 0.72) * 1.18))
+        stageView.transform = CGAffineTransform(translationX: stageTx, y: 0).scaledBy(x: stageScaleX, y: stageScaleY)
+        stageView.alpha = stageAlpha
+
+        // Edge indicator emerges smoothly at the exact convergence point without jumping horizontally.
+        let indAlpha = max(0, min(1, (clampedP - 0.24) / 0.76))
+        let indScaleX = max(0.85, 1.50 - 0.50 * p)
+        let indScaleY = max(0.85, 1.62 - 0.62 * p)
+        let indTx = -8.0 * (1.0 - p)
+        edgeIndicatorView.transform = CGAffineTransform(translationX: indTx, y: 0).scaledBy(x: indScaleX, y: indScaleY)
+        edgeIndicatorView.alpha = indAlpha
+        edgeIndicatorView.isHidden = indAlpha < 0.005
     }
 
     func applyContinuousDragDelta(_ deltaY: CGFloat) {
@@ -566,6 +854,21 @@ public final class WheelHostView: UIView {
         }
     }
 
+    private func expandedCenterY(for index: Int) -> CGFloat {
+        let bottomAnchorY = bounds.height - 22
+        return bottomAnchorY - CGFloat(max(0, itemCount - 1 - index)) * expandedStep
+    }
+
+    func expandedItemIndex(atY touchY: CGFloat) -> Int {
+        guard itemCount > 0 else { return 0 }
+        let step = expandedStep
+        guard step > 0 else { return 0 }
+        let bottomAnchorY = bounds.height - 22
+        let distFromBottom = (bottomAnchorY - touchY) / step
+        let rawIdx = (itemCount - 1) - Int(round(distFromBottom))
+        return clampedIndex(rawIdx)
+    }
+
     func nearestVisibleItemIndex(toY tapY: CGFloat) -> Int? {
         var bestIdx: Int?
         var bestDist: CGFloat = 24
@@ -584,30 +887,81 @@ public final class WheelHostView: UIView {
         let height = bounds.height
         guard width > 1, height > 1 else { return }
 
+        let f = max(0, min(1, focusProgress))
         let midY = height * 0.5
         let itemWidth = max(60, width - 8)
-        let visibleSlots: CGFloat = 2.9
+        let visibleSlots: CGFloat = 2.75
+        let activeFocusIdx = CGFloat(focusedPreviewIndex ?? committedIndex)
+
+        let restingNormal = UIColor.label.resolvedColor(with: traitCollection).withAlphaComponent(0.84)
+        let focusNormal = UIColor.white.withAlphaComponent(0.88)
+        let restingTick = UIColor.secondaryLabel.resolvedColor(with: traitCollection)
+        let focusTick = UIColor.white
 
         for (idx, itemView) in itemViews.enumerated() {
             let dist = CGFloat(idx) - continuousIndex
             let absDist = abs(dist)
-            guard absDist <= visibleSlots else {
+
+            if f <= 0.005 && absDist > visibleSlots {
+                itemView.isHidden = true
+                continue
+            }
+
+            let compactY = midY + dist * scrollStep
+            let expY = expandedCenterY(for: idx)
+            let y = compactY * (1 - f) + expY * f
+
+            // Smooth pure opacity attenuation in resting wheel mode (zero Gaussian blur or feathering).
+            let compactAlpha: CGFloat
+            if absDist <= 0.42 {
+                compactAlpha = 1.0
+            } else if absDist >= visibleSlots {
+                compactAlpha = 0
+            } else {
+                let normalized = (absDist - 0.42) / (visibleSlots - 0.42)
+                compactAlpha = max(0, pow(1.0 - normalized, 1.45))
+            }
+
+            let focusDist = abs(CGFloat(idx) - activeFocusIdx)
+            let isPreviewSelected = focusDist < 0.45
+            let expandedAlpha: CGFloat = isPreviewSelected ? 1.0 : 0.86
+            let alpha = compactAlpha * (1 - f) + expandedAlpha * f
+
+            if alpha < 0.008 {
                 itemView.isHidden = true
                 continue
             }
             itemView.isHidden = false
 
-            let y = midY + dist * scrollStep
-            itemView.applyFlatWheelState(
-                center: CGPoint(x: itemWidth * 0.5, y: y),
+            let compactHighlighted = absDist < 0.42
+            let highlightStrength = (compactHighlighted ? (1 - f) : 0) + (isPreviewSelected ? f : 0)
+
+            let scale = 1.0 + f * (isPreviewSelected ? 0.14 : 0.03)
+            itemView.applyWheelState(
+                center: CGPoint(x: itemWidth * 0.5 - f * (isPreviewSelected ? 8 : 2), y: y),
                 containerWidth: itemWidth,
-                absDistance: absDist,
+                alpha: alpha,
+                highlightStrength: highlightStrength,
+                focusProgress: f,
+                scale: scale,
+                restingNormalColor: restingNormal,
+                focusNormalColor: focusNormal,
                 accentColor: tintColor,
-                blurCIContext: Self.blurCIContext
+                restingTickColor: restingTick,
+                focusTickColor: focusTick
             )
         }
 
+        centerPointerDot.alpha = max(0, 1.0 - f * 1.6)
+        centerPointerDot.backgroundColor = tintColor.withAlphaComponent(0.84)
+
         guard !minorTickViews.isEmpty, itemCount > 1 else { return }
+        let minorVisibility = max(0, 1.0 - f * 1.45)
+        guard minorVisibility > 0.01 else {
+            for tick in minorTickViews { tick.isHidden = true }
+            return
+        }
+
         let minStep = max(0, Int(floor((continuousIndex - visibleSlots) * 4.0)))
         let maxStep = min((itemCount - 1) * 4, Int(ceil((continuousIndex + visibleSlots) * 4.0)))
         var tickCursor = 0
@@ -625,9 +979,10 @@ public final class WheelHostView: UIView {
                 tickView.isHidden = false
 
                 let y = midY + dist * scrollStep
-                let edgeAlpha = max(0.0, 1.0 - absDist * 0.36)
+                let normalized = min(1, absDist / visibleSlots)
+                let edgeAlpha = max(0, 1.0 - normalized) * minorVisibility
                 tickView.frame = CGRect(x: itemWidth - 5, y: y - 0.6, width: 5, height: 1.2)
-                tickView.backgroundColor = UIColor.secondaryLabel.withAlphaComponent(0.38 * edgeAlpha)
+                tickView.backgroundColor = restingTick.withAlphaComponent(0.38 * edgeAlpha)
             }
         }
         while tickCursor < minorTickViews.count {
@@ -638,31 +993,23 @@ public final class WheelHostView: UIView {
 
     @MainActor
     private final class WheelItemView: UIView {
-        private let sharpLabel = UILabel()
-        private let blurredView = UIImageView()
+        private let label = UILabel()
         private let majorTick = UIView()
-        private var currentTitle: String
-        private var blurDirty = true
-        private var lastHighlighted = false
+        private var lastBoldState = false
         private var lastConfiguredWidth: CGFloat = 0
 
         init(title: String) {
-            self.currentTitle = title
             super.init(frame: .zero)
             backgroundColor = .clear
             isUserInteractionEnabled = false
 
-            sharpLabel.text = title
-            sharpLabel.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-            sharpLabel.textAlignment = .right
-            sharpLabel.adjustsFontSizeToFitWidth = true
-            sharpLabel.minimumScaleFactor = 0.78
-            sharpLabel.lineBreakMode = .byTruncatingTail
-            addSubview(sharpLabel)
-
-            blurredView.contentMode = .center
-            blurredView.alpha = 0
-            addSubview(blurredView)
+            label.text = title
+            label.font = UIFont.systemFont(ofSize: 15, weight: .medium)
+            label.textAlignment = .right
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.78
+            label.lineBreakMode = .byTruncatingTail
+            addSubview(label)
 
             majorTick.layer.cornerRadius = 1.25
             addSubview(majorTick)
@@ -676,219 +1023,179 @@ public final class WheelHostView: UIView {
         private func updateBoundsIfNeeded(width: CGFloat) {
             guard abs(width - lastConfiguredWidth) > 0.5 else { return }
             lastConfiguredWidth = width
-            let height: CGFloat = 24
+            let height: CGFloat = 26
             bounds = CGRect(x: 0, y: 0, width: width, height: height)
-            sharpLabel.frame = CGRect(x: 0, y: 0, width: max(24, width - 20), height: height)
-            blurDirty = true
+            label.frame = CGRect(x: 0, y: 0, width: max(24, width - 20), height: height)
+            layer.anchorPoint = CGPoint(x: 1.0, y: 0.5)
         }
 
-        func invalidateBlurSnapshot() {
-            blurDirty = true
-        }
-
-        private func ensureBlurSnapshotIfNeeded(ciContext: CIContext) {
-            guard blurDirty, sharpLabel.bounds.width > 1, sharpLabel.bounds.height > 1 else { return }
-            blurDirty = false
-
-            let labelRect = sharpLabel.frame
-            let pad: CGFloat = 10
-            let paddedSize = CGSize(width: labelRect.width + pad * 2, height: labelRect.height + pad * 2)
-
-            let savedColor = sharpLabel.textColor
-            let savedFont = sharpLabel.font
-            let savedAlpha = sharpLabel.alpha
-            sharpLabel.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-            sharpLabel.textColor = UIColor.label.resolvedColor(with: traitCollection).withAlphaComponent(0.84)
-            sharpLabel.alpha = 1.0
-
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2.0
-            let renderer = UIGraphicsImageRenderer(size: paddedSize, format: format)
-            let sharpImg = renderer.image { ctx in
-                ctx.cgContext.translateBy(x: pad, y: pad)
-                sharpLabel.drawText(in: sharpLabel.bounds)
-            }
-
-            sharpLabel.font = savedFont
-            sharpLabel.textColor = savedColor
-            sharpLabel.alpha = savedAlpha
-
-            let targetFrame = CGRect(x: labelRect.minX - pad, y: labelRect.minY - pad, width: paddedSize.width, height: paddedSize.height)
-            guard let ciInput = CIImage(image: sharpImg) else {
-                blurredView.image = sharpImg
-                blurredView.frame = targetFrame
-                return
-            }
-            let blurFilter = CIFilter.gaussianBlur()
-            blurFilter.inputImage = ciInput
-            blurFilter.radius = 2.6 * Float(format.scale)
-            if let output = blurFilter.outputImage?.cropped(to: ciInput.extent),
-               let cgBlurred = ciContext.createCGImage(output, from: ciInput.extent) {
-                blurredView.image = UIImage(cgImage: cgBlurred, scale: format.scale, orientation: .up)
-            } else {
-                blurredView.image = sharpImg
-            }
-            blurredView.frame = targetFrame
-        }
-
-        func applyFlatWheelState(
+        func applyWheelState(
             center: CGPoint,
             containerWidth: CGFloat,
-            absDistance: CGFloat,
+            alpha: CGFloat,
+            highlightStrength: CGFloat,
+            focusProgress: CGFloat,
+            scale: CGFloat,
+            restingNormalColor: UIColor,
+            focusNormalColor: UIColor,
             accentColor: UIColor,
-            blurCIContext: CIContext
+            restingTickColor: UIColor,
+            focusTickColor: UIColor
         ) {
             updateBoundsIfNeeded(width: containerWidth)
-            self.center = center
+            self.center = CGPoint(x: center.x + containerWidth * 0.5, y: center.y)
+            self.transform = CGAffineTransform(scaleX: scale, y: scale)
 
-            let isHighlighted = absDistance < 0.42
-            if isHighlighted != lastHighlighted {
-                lastHighlighted = isHighlighted
-                sharpLabel.font = UIFont.systemFont(
+            let isHighlighted = highlightStrength > 0.5
+            if isHighlighted != lastBoldState {
+                lastBoldState = isHighlighted
+                label.font = UIFont.systemFont(
                     ofSize: isHighlighted ? 16 : 15,
                     weight: isHighlighted ? .semibold : .medium
                 )
             }
-            sharpLabel.textColor = isHighlighted ? accentColor : UIColor.label.withAlphaComponent(0.84)
 
-            let edgeAlpha = isHighlighted ? 1.0 : max(0.06, 1.0 - absDistance * 0.30)
-            if absDistance >= 0.45 {
-                ensureBlurSnapshotIfNeeded(ciContext: blurCIContext)
-                let blurMix = min(1.0, (absDistance - 0.45) / 1.15)
-                sharpLabel.alpha = (1.0 - blurMix) * edgeAlpha
-                blurredView.alpha = blurMix * edgeAlpha
-            } else {
-                sharpLabel.alpha = edgeAlpha
-                blurredView.alpha = 0
-            }
+            let normalColor = Self.interpolateColor(from: restingNormalColor, to: focusNormalColor, t: focusProgress)
+            let focusedHighlightColor = Self.interpolateColor(from: accentColor, to: .white, t: focusProgress * 0.18)
+            label.textColor = isHighlighted ? focusedHighlightColor : normalColor
+            label.alpha = alpha
 
-            let tickW: CGFloat = isHighlighted ? 14.0 : 8.0
-            let tickH: CGFloat = isHighlighted ? 2.5 : 1.5
+            let tickW: CGFloat = isHighlighted ? 14.0 : (focusProgress > 0.4 ? 10.0 : 8.0)
+            let tickH: CGFloat = isHighlighted ? 2.8 : 1.5
             majorTick.frame = CGRect(
                 x: bounds.width - tickW,
                 y: bounds.midY - tickH * 0.5,
                 width: tickW,
                 height: tickH
             )
-            majorTick.backgroundColor = isHighlighted
-                ? accentColor
-                : UIColor.secondaryLabel.withAlphaComponent(0.55 * edgeAlpha)
+            let idleTick = Self.interpolateColor(from: restingTickColor.withAlphaComponent(0.55), to: focusTickColor.withAlphaComponent(0.45), t: focusProgress)
+            majorTick.backgroundColor = isHighlighted ? accentColor : idleTick
+            majorTick.alpha = alpha
+        }
+
+        private static func interpolateColor(from: UIColor, to: UIColor, t: CGFloat) -> UIColor {
+            let clamped = max(0, min(1, t))
+            if clamped <= 0.001 { return from }
+            if clamped >= 0.999 { return to }
+            var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+            var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+            from.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+            to.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+            return UIColor(
+                red: r1 + (r2 - r1) * clamped,
+                green: g1 + (g2 - g1) * clamped,
+                blue: b1 + (b2 - b1) * clamped,
+                alpha: a1 + (a2 - a1) * clamped
+            )
         }
     }
 }
 
-/// Shared bottom-right dock hosting `FloatingCategoryWheel` and its minimized edge-handle indicator.
-/// Automatically docks to a slim right-edge line on scroll-down and expands on inward swipe or tap.
+/// Full-screen background dimming veil shown while a category wheel is expanded in focus preview mode.
+public struct CategoryWheelFocusScrim: View {
+    public let isFocused: Bool
+
+    public init(isFocused: Bool) {
+        self.isFocused = isFocused
+    }
+
+    public var body: some View {
+        Color.black
+            .opacity(isFocused ? 0.48 : 0)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: isFocused)
+    }
+}
+
+/// Shared bottom-right dock hosting `FloatingCategoryWheel` with native UIKit edge-morphing
+/// and upward full-list focus expansion.
 public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
     public let items: [Item]
     public let selection: Item?
     public let titleProvider: (Item) -> String
     public let isEdgeMinimized: Bool
+    public let maxExpandedHeight: CGFloat
     public var onSelect: (Item) -> Void
     public var onReselect: ((Item) -> Void)?
+    public var onFocusChanged: ((Bool) -> Void)?
     public var onExpandFromEdge: (() -> Void)?
-
-    @State private var summonHapticTick = 0
-    @State private var didSummonDuringDrag = false
 
     public init(
         items: [Item],
         selection: Item?,
         titleProvider: @escaping (Item) -> String,
         isEdgeMinimized: Bool = false,
+        maxExpandedHeight: CGFloat = 520,
         onSelect: @escaping (Item) -> Void,
         onReselect: ((Item) -> Void)? = nil,
+        onFocusChanged: ((Bool) -> Void)? = nil,
         onExpandFromEdge: (() -> Void)? = nil
     ) {
         self.items = items
         self.selection = selection
         self.titleProvider = titleProvider
         self.isEdgeMinimized = isEdgeMinimized
+        self.maxExpandedHeight = maxExpandedHeight
         self.onSelect = onSelect
         self.onReselect = onReselect
+        self.onFocusChanged = onFocusChanged
         self.onExpandFromEdge = onExpandFromEdge
     }
 
     public var body: some View {
-        ZStack(alignment: .trailing) {
-            FloatingCategoryWheel(
-                items: items,
-                selection: selection,
-                titleProvider: titleProvider,
-                onSelect: onSelect,
-                onReselect: onReselect
-            )
-            .frame(width: 112, height: 142)
-            .scaleEffect(isEdgeMinimized ? 0.80 : 1.0, anchor: .trailing)
-            .offset(x: isEdgeMinimized ? 44 : 0)
-            .opacity(isEdgeMinimized ? 0 : 1)
-            .allowsHitTesting(!isEdgeMinimized)
-
-            if isEdgeMinimized {
-                edgeIndicatorHandle
-                    .transition(.opacity.combined(with: .scale(scale: 0.75, anchor: .trailing)))
-            }
-        }
-        .frame(width: isEdgeMinimized ? 34 : 112, height: 142, alignment: .trailing)
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isEdgeMinimized)
-        .sensoryFeedback(.selection, trigger: summonHapticTick)
-    }
-
-    private var edgeIndicatorHandle: some View {
-        VStack(spacing: 4) {
-            Capsule(style: .continuous)
-                .fill(Color.secondary.opacity(0.45))
-                .frame(width: 2.5, height: 5)
-            Capsule(style: .continuous)
-                .fill(Color.accentColor.opacity(0.78))
-                .frame(width: 3.5, height: 28)
-            Capsule(style: .continuous)
-                .fill(Color.secondary.opacity(0.45))
-                .frame(width: 2.5, height: 5)
-        }
-        .offset(x: 11)
-        .frame(width: 34, height: 76, alignment: .trailing)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            triggerExpand()
-        }
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 6)
-                .onChanged { value in
-                    guard !didSummonDuringDrag else { return }
-                    if value.translation.width <= -10 || abs(value.translation.height) >= 12 {
-                        didSummonDuringDrag = true
-                        triggerExpand()
-                    }
-                }
-                .onEnded { _ in
-                    didSummonDuringDrag = false
-                }
+        FloatingCategoryWheel(
+            items: items,
+            selection: selection,
+            titleProvider: titleProvider,
+            isEdgeMinimized: isEdgeMinimized,
+            maxExpandedHeight: maxExpandedHeight,
+            onSelect: onSelect,
+            onReselect: onReselect,
+            onFocusChanged: onFocusChanged,
+            onExpandFromEdge: onExpandFromEdge
         )
-        .accessibilityLabel("呼出分类滚轮")
-    }
-
-    private func triggerExpand() {
-        summonHapticTick &+= 1
-        onExpandFromEdge?()
+        .frame(width: 112, height: 142, alignment: .trailing)
+        .accessibilityLabel(isEdgeMinimized ? "呼出分类滚轮" : "分类滚轮")
     }
 }
 
-public extension View {
-    /// Attaches a bottom-right UIKit 120Hz flat vertical category wheel overlay
-    /// with smooth cloud insertion/removal and scroll edge-minimizing animations.
-    func bottomCategoryWheel<Item: Identifiable & Hashable>(
-        isVisible: Bool = true,
-        items: [Item],
-        selection: Item?,
-        titleProvider: @escaping (Item) -> String,
-        isEdgeMinimized: Bool = false,
-        onSelect: @escaping (Item) -> Void,
-        onReselect: ((Item) -> Void)? = nil,
-        onExpandFromEdge: (() -> Void)? = nil
-    ) -> some View where Item.ID: Hashable {
+private struct BottomCategoryWheelModifier<Item: Identifiable & Hashable>: ViewModifier where Item.ID: Hashable {
+    let isVisible: Bool
+    let items: [Item]
+    let selection: Item?
+    let titleProvider: (Item) -> String
+    let isEdgeMinimized: Bool
+    let onSelect: (Item) -> Void
+    let onReselect: ((Item) -> Void)?
+    let onExpandFromEdge: (() -> Void)?
+
+    @State private var containerHeight: CGFloat = 680
+    @State private var isWheelFocused = false
+
+    func body(content: Content) -> some View {
         let shouldShow = isVisible && items.count > 1
-        return self
+        content
+            .onGeometryChange(for: CGFloat.self) { geo in
+                geo.size.height
+            } action: { _, newHeight in
+                if newHeight > 1 {
+                    containerHeight = newHeight
+                }
+            }
+            .onChange(of: shouldShow) { _, visible in
+                if !visible && isWheelFocused {
+                    isWheelFocused = false
+                }
+            }
+            .onDisappear {
+                isWheelFocused = false
+            }
+            .overlay {
+                if shouldShow {
+                    CategoryWheelFocusScrim(isFocused: isWheelFocused)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 Group {
                     if shouldShow {
@@ -897,8 +1204,12 @@ public extension View {
                             selection: selection,
                             titleProvider: titleProvider,
                             isEdgeMinimized: isEdgeMinimized,
+                            maxExpandedHeight: containerHeight,
                             onSelect: onSelect,
                             onReselect: onReselect,
+                            onFocusChanged: { focused in
+                                isWheelFocused = focused
+                            },
                             onExpandFromEdge: onExpandFromEdge
                         )
                         .padding(.trailing, 16)
@@ -912,6 +1223,34 @@ public extension View {
                 }
                 .animation(.spring(response: 0.36, dampingFraction: 0.85), value: shouldShow)
             }
+    }
+}
+
+public extension View {
+    /// Attaches a bottom-right UIKit 120Hz flat vertical category wheel overlay
+    /// with full-screen focus dim, smooth cloud insertion/removal, and scroll edge-morphing animations.
+    func bottomCategoryWheel<Item: Identifiable & Hashable>(
+        isVisible: Bool = true,
+        items: [Item],
+        selection: Item?,
+        titleProvider: @escaping (Item) -> String,
+        isEdgeMinimized: Bool = false,
+        onSelect: @escaping (Item) -> Void,
+        onReselect: ((Item) -> Void)? = nil,
+        onExpandFromEdge: (() -> Void)? = nil
+    ) -> some View where Item.ID: Hashable {
+        modifier(
+            BottomCategoryWheelModifier(
+                isVisible: isVisible,
+                items: items,
+                selection: selection,
+                titleProvider: titleProvider,
+                isEdgeMinimized: isEdgeMinimized,
+                onSelect: onSelect,
+                onReselect: onReselect,
+                onExpandFromEdge: onExpandFromEdge
+            )
+        )
     }
 }
 
