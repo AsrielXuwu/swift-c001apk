@@ -209,6 +209,7 @@ public struct TopicDetailView: View {
                 items: activeTabs,
                 selection: selectedTabItem,
                 titleProvider: \.title,
+                isEdgeMinimized: headerScroll.isWheelEdgeMinimized,
                 onSelect: { option in
                     pagerAligner.clear()
                     activeTabID = option.id
@@ -217,6 +218,9 @@ public struct TopicDetailView: View {
                     withAnimation(.snappy) {
                         proxy.scrollTo("topic-top-\(option.id)", anchor: .top)
                     }
+                },
+                onExpandFromEdge: {
+                    headerScroll.expandWheel()
                 }
             )
             .c001PageBackground()
@@ -967,6 +971,7 @@ public struct ProductDetailView: View {
                 items: activeChips,
                 selection: selectedChip,
                 titleProvider: \.title,
+                isEdgeMinimized: headerScroll.isWheelEdgeMinimized,
                 onSelect: { chip in
                     pagerAligner.clear()
                     activeTabID = chip.id
@@ -975,6 +980,9 @@ public struct ProductDetailView: View {
                     withAnimation(.snappy) {
                         proxy.scrollTo("product-top-\(chip.id)", anchor: .top)
                     }
+                },
+                onExpandFromEdge: {
+                    headerScroll.expandWheel()
                 }
             )
             .c001PageBackground()
@@ -2765,11 +2773,15 @@ public struct CollectionDetailView: View {
                 items: activeTabs,
                 selection: selectedTabItem,
                 titleProvider: \.title,
+                isEdgeMinimized: headerScroll.isWheelEdgeMinimized,
                 onSelect: { selectedTabID = $0.id },
                 onReselect: { current in
                     withAnimation(.snappy) {
                         proxy.scrollTo("col-top-\(current.id)", anchor: .top)
                     }
+                },
+                onExpandFromEdge: {
+                    headerScroll.expandWheel()
                 }
             )
             .onChange(of: scrolledTabID) { _, next in

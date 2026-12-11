@@ -175,6 +175,7 @@ public struct UserDetailView: View {
                 items: visibleUserTabs,
                 selection: tab,
                 titleProvider: { $0.rawValue },
+                isEdgeMinimized: headerScroll.isWheelEdgeMinimized,
                 onSelect: { selected in
                     pendingInitialTab = nil
                     tab = selected
@@ -183,6 +184,9 @@ public struct UserDetailView: View {
                     withAnimation(.snappy) {
                         proxy.scrollTo("user-top-\(current.rawValue)", anchor: .top)
                     }
+                },
+                onExpandFromEdge: {
+                    headerScroll.expandWheel()
                 }
             )
             .c001PageBackground()
