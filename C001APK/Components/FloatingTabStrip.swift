@@ -1867,6 +1867,8 @@ private struct ToolbarCategoryStripMenuHost<Item: Identifiable & Hashable, Conte
     private func sync(button: ToolbarCategoryMenuButton<Content>, coordinator: Coordinator) {
         coordinator.latestItems = items
         coordinator.latestSelectionID = selection?.id
+        coordinator.titleProvider = titleProvider
+        coordinator.badgeProvider = badgeProvider
         coordinator.onSelect = onSelect
         coordinator.onReselect = onReselect
 
@@ -1875,46 +1877,25 @@ private struct ToolbarCategoryStripMenuHost<Item: Identifiable & Hashable, Conte
         guard hasMenu else {
             if button.menu != nil {
                 button.menu = nil
-                button.lastMenuSignature = 0
             }
             return
         }
 
-        var hasher = Hasher()
-        hasher.combine(items.map(\.id))
-        hasher.combine(items.map(titleProvider))
-        hasher.combine(selection?.id)
-        hasher.combine(badgeRevision)
-        if let badgeProvider {
-            for item in items {
-                hasher.combine(badgeProvider(item))
-            }
-        }
-        let signature = hasher.finalize()
-        guard !button.isMenuVisible, signature != button.lastMenuSignature else { return }
-        button.lastMenuSignature = signature
-
-        let actions: [UIAction] = items.enumerated().map { idx, item in
-            let title = titleProvider(item)
-            let isSelected = (selection?.id == item.id)
-            let unread = badgeProvider?(item) ?? 0
-            let subtitle = unread > 0 ? (unread > 99 ? "99+ 条未读" : "\(unread) 条未读") : nil
-            return UIAction(
-                title: title,
-                subtitle: subtitle,
-                state: isSelected ? .on : .off
-            ) { [weak coordinator] _ in
-                Task { @MainActor [weak coordinator] in
-                    coordinator?.handleSelection(at: idx)
+        if button.menu == nil {
+            let dynamicElement = UIDeferredMenuElement.uncached { [weak coordinator] completion in
+                MainActor.assumeIsolated {
+                    completion(coordinator?.buildMenuActions() ?? [])
                 }
             }
+            button.menu = UIMenu(title: "", options: [], children: [dynamicElement])
         }
-        button.menu = UIMenu(title: "", options: [], children: actions)
     }
 
     static func dismantleUIView(_ uiView: ToolbarCategoryMenuButton<Content>, coordinator: Coordinator) {
         coordinator.onSelect = nil
         coordinator.onReselect = nil
+        coordinator.titleProvider = nil
+        coordinator.badgeProvider = nil
         coordinator.latestItems = []
         uiView.menu = nil
     }
@@ -1923,8 +1904,29 @@ private struct ToolbarCategoryStripMenuHost<Item: Identifiable & Hashable, Conte
     final class Coordinator {
         var latestItems: [Item] = []
         var latestSelectionID: Item.ID?
+        var titleProvider: ((Item) -> String)?
+        var badgeProvider: ((Item) -> Int)?
         var onSelect: ((Item) -> Void)?
         var onReselect: ((Item) -> Void)?
+
+        func buildMenuActions() -> [UIAction] {
+            let selectedID = latestSelectionID
+            return latestItems.enumerated().map { idx, item in
+                let title = titleProvider?(item) ?? ""
+                let isSelected = (selectedID == item.id)
+                let unread = badgeProvider?(item) ?? 0
+                let subtitle = unread > 0 ? (unread > 99 ? "99+ 条未读" : "\(unread) 条未读") : nil
+                return UIAction(
+                    title: title,
+                    subtitle: subtitle,
+                    state: isSelected ? .on : .off
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.handleSelection(at: idx)
+                    }
+                }
+            }
+        }
 
         func handleSelection(at index: Int) {
             guard latestItems.indices.contains(index) else { return }
@@ -1950,8 +1952,6 @@ private final class ToolbarCategoryMenuButton<Content: View>: UIButton {
             }
         }
     }
-    var lastMenuSignature: Int = 0
-    private(set) var isMenuVisible = false
     private let openHaptic = UIImpactFeedbackGenerator(style: .medium)
 
     init(rootView: Content, initialWidth: CGFloat) {
@@ -2000,27 +2000,9 @@ private final class ToolbarCategoryMenuButton<Content: View>: UIButton {
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
-        isMenuVisible = true
         openHaptic.prepare()
         openHaptic.impactOccurred()
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    }
-
-    override func contextMenuInteraction(
-        _ interaction: UIContextMenuInteraction,
-        willEndFor configuration: UIContextMenuConfiguration,
-        animator: (any UIContextMenuInteractionAnimating)?
-    ) {
-        super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
-        if let animator {
-            animator.addCompletion { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.isMenuVisible = false
-                }
-            }
-        } else {
-            isMenuVisible = false
-        }
     }
 }
 
