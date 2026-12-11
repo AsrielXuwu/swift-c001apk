@@ -607,9 +607,9 @@ private final class WheelDirectionalPanGestureRecognizer: UIPanGestureRecognizer
 public final class WheelHostView: UIView {
     static func compactWheelHeight(itemCount: Int, maxAvailableHeight: CGFloat = 680) -> CGFloat {
         guard itemCount > 1 else { return 52 }
-        let visibleCount = min(itemCount, 9)
+        let visibleCount = min(itemCount, 7)
         let raw = CGFloat(visibleCount) * 30 + 22
-        let maxSafe = max(142, maxAvailableHeight * 0.45)
+        let maxSafe = max(142, maxAvailableHeight * 0.42)
         return min(raw, maxSafe)
     }
     let scrollView = UIScrollView()
@@ -1283,66 +1283,56 @@ public struct CategoryWheelFocusScrim: View {
 private struct CategoryWheelSoftBackdrop: View {
     let isVisible: Bool
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var featherMask: EllipticalGradient {
+        EllipticalGradient(
+            stops: [
+                .init(color: .black, location: 0.0),
+                .init(color: .black.opacity(0.92), location: 0.36),
+                .init(color: .black.opacity(0.56), location: 0.64),
+                .init(color: .black.opacity(0.18), location: 0.84),
+                .init(color: .clear, location: 1.0)
+            ],
+            center: UnitPoint(x: 0.96, y: 0.50),
+            startRadiusFraction: 0.0,
+            endRadiusFraction: 0.94
+        )
+    }
+
+    private var toneBalanceVeil: EllipticalGradient {
+        let isDark = (colorScheme == .dark)
+        let baseColor: Color = isDark ? .black : .white
+        let peakAlpha: Double = reduceTransparency ? 0.92 : (isDark ? 0.40 : 0.46)
+        return EllipticalGradient(
+            stops: [
+                .init(color: baseColor.opacity(peakAlpha), location: 0.0),
+                .init(color: baseColor.opacity(peakAlpha * 0.72), location: 0.42),
+                .init(color: baseColor.opacity(peakAlpha * 0.24), location: 0.74),
+                .init(color: .clear, location: 1.0)
+            ],
+            center: UnitPoint(x: 0.96, y: 0.50),
+            startRadiusFraction: 0.0,
+            endRadiusFraction: 0.92
+        )
+    }
+
     var body: some View {
         ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(Color(uiColor: .systemBackground).opacity(0.14))
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .black.opacity(0.32), location: 0.28),
-                            .init(color: .black.opacity(0.84), location: 0.64),
-                            .init(color: .black, location: 1.0)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                }
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .black, location: 0.22),
-                            .init(color: .black, location: 0.78),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
+            if !reduceTransparency {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .mask(featherMask)
+            }
 
             Rectangle()
-                .fill(.thinMaterial)
-                .overlay(Color(uiColor: .systemBackground).opacity(0.10))
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .clear, location: 0.18),
-                            .init(color: .black.opacity(0.88), location: 0.68),
-                            .init(color: .black, location: 1.0)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                }
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.06),
-                            .init(color: .black, location: 0.28),
-                            .init(color: .black, location: 0.72),
-                            .init(color: .clear, location: 0.94)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
+                .fill(toneBalanceVeil)
+                .opacity(isVisible ? 1 : 0)
         }
-        .opacity(isVisible ? 1 : 0)
-        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isVisible)
+        .scaleEffect(x: isVisible ? 1.0 : 0.02, y: isVisible ? 1.0 : 0.45, anchor: .trailing)
+        .offset(x: isVisible ? 0 : 22)
+        .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isVisible)
     }
 }
 
@@ -1396,7 +1386,7 @@ public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.
 
         ZStack(alignment: .trailing) {
             CategoryWheelSoftBackdrop(isVisible: showSoftBackdrop)
-                .frame(width: 162, height: compactHeight + 24)
+                .frame(width: 170, height: compactHeight + 28)
                 .offset(x: 16)
                 .allowsHitTesting(false)
 
