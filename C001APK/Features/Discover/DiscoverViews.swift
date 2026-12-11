@@ -322,13 +322,11 @@ public struct TopicDetailView: View {
                         activeTabID = initialTab.id
                         scrolledTabID = initialTab.id
                         pagerAligner.expectInitialTab(initialTab.id, firstTabID: resolvedTabs.first?.id)
-                        headerScroll.activateInitialTab(initialTab.id)
+                        headerScroll.activateInitialTab(initialTab.id, replacingPlaceholder: true)
                     } else {
-                        headerScroll.activateInitialTab(activeTabID)
+                        headerScroll.activateInitialTab(activeTabID, replacingPlaceholder: true)
                     }
                     didResolveTopicMetadata = true
-                } else {
-                    headerScroll.activateInitialTab(activeTabID)
                 }
             }
             .task(id: tag) {
@@ -336,7 +334,7 @@ public struct TopicDetailView: View {
                     topic = cached
                 }
                 guard !hasInitialized || topic == nil else {
-                    headerScroll.activateInitialTab(activeTabID)
+                    headerScroll.activateInitialTab(activeTabID, replacingPlaceholder: true)
                     return
                 }
                 var loadedTopic = try? await API.topicDetail(tag: tag)
@@ -358,7 +356,7 @@ public struct TopicDetailView: View {
                     pagerAligner.expectInitialTab(initialTab.id, firstTabID: resolvedTabs.first?.id)
                     activeTabID = initialTab.id
                     scrolledTabID = initialTab.id
-                    headerScroll.activateInitialTab(initialTab.id)
+                    headerScroll.activateInitialTab(initialTab.id, replacingPlaceholder: true)
                 }
                 didResolveTopicMetadata = true
                 if let initialTab {
@@ -827,11 +825,7 @@ public struct ProductDetailView: View {
     }
 
     private func preferredInitialTabID(from choices: [ChoiceChip]) -> String? {
-        let saved = appState.pageTabSelections["product-\(productID)"]
-        if let saved, choices.contains(where: { $0.id == saved }) {
-            return saved
-        }
-        return choices.first(where: {
+        choices.first(where: {
             !isConfigTab(id: $0.id, title: $0.title) && ($0.title.contains("讨论") || $0.id == "all_product_feeds")
         })?.id
             ?? choices.first(where: { !isConfigTab(id: $0.id, title: $0.title) })?.id
@@ -1072,7 +1066,6 @@ public struct ProductDetailView: View {
                 }
             }
             .onChange(of: activeTabID) { _, newValue in
-                appState.pageTabSelections["product-\(productID)"] = newValue
                 headerScroll.switchToTab(newValue)
                 failedTabs.remove(newValue)
                 if scrolledTabID != newValue, pagerAligner.pendingTabID == nil {
@@ -1093,13 +1086,11 @@ public struct ProductDetailView: View {
                         activeTabID = initialID
                         scrolledTabID = initialID
                         pagerAligner.expectInitialTab(initialID, firstTabID: choices.first?.id)
-                        headerScroll.activateInitialTab(initialID)
+                        headerScroll.activateInitialTab(initialID, replacingPlaceholder: true)
                     } else {
-                        headerScroll.activateInitialTab(activeTabID)
+                        headerScroll.activateInitialTab(activeTabID, replacingPlaceholder: true)
                     }
                     didResolveProductTabs = true
-                } else {
-                    headerScroll.activateInitialTab(activeTabID)
                 }
             }
             .task(id: productID) {
@@ -1108,7 +1099,7 @@ public struct ProductDetailView: View {
                     if !cached.tabs.isEmpty { apiTabs = cached.tabs }
                 }
                 guard !hasInitialized || product == nil else {
-                    headerScroll.activateInitialTab(activeTabID)
+                    headerScroll.activateInitialTab(activeTabID, replacingPlaceholder: true)
                     return
                 }
                 hasInitialized = true
@@ -1147,6 +1138,14 @@ public struct ProductDetailView: View {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 48)
+                            .task(id: "\(chip.id)-\(isCurrentTab)-\(didResolveProductTabs)-\(isLoadingTab)") {
+                                guard isCurrentTab,
+                                      didResolveProductTabs,
+                                      !loadedTabs.contains(chip.id),
+                                      !loadingTabs.contains(chip.id),
+                                      !failedTabs.contains(chip.id) else { return }
+                                Task { await reloadFeeds(for: chip.id, force: false) }
+                            }
                     } else if hasFailed && rows.isEmpty {
                         ContentUnavailableView {
                             Label("加载失败", systemImage: "exclamationmark.triangle")
@@ -1498,14 +1497,20 @@ public struct ProductDetailView: View {
             }
         }
         let resolved = resolvedChoices(from: apiTabs)
-        if let targetID = preferredInitialTabID(from: resolved) {
-            pagerAligner.expectInitialTab(targetID, firstTabID: resolved.first?.id)
-            activeTabID = targetID
-            scrolledTabID = targetID
+        let targetID = preferredInitialTabID(from: resolved)
+        if let targetID {
+            let needsAlign = !didResolveProductTabs || activeTabID != targetID
+            if needsAlign {
+                pagerAligner.expectInitialTab(targetID, firstTabID: resolved.first?.id)
+                activeTabID = targetID
+                scrolledTabID = targetID
+            }
         }
         didResolveProductTabs = true
-        headerScroll.activateInitialTab(activeTabID)
-        await reloadFeeds(for: activeTabID, force: true)
+        headerScroll.activateInitialTab(activeTabID, replacingPlaceholder: true)
+        if !loadedTabs.contains(activeTabID) && !loadingTabs.contains(activeTabID) {
+            await reloadFeeds(for: activeTabID, force: false)
+        }
     }
 
     private func touchProductTab(_ id: String) {
@@ -3643,6 +3648,15 @@ public struct PageFeedView: View {
                         }
                         .scrollTargetBehavior(.paging)
                         .scrollPosition(id: $scrolledTabID)
+                        .onAppear {
+                            if !selectedTabID.isEmpty {
+                                var tx = Transaction(animation: nil)
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    horizontalProxy.scrollTo(selectedTabID, anchor: .leading)
+                                }
+                            }
+                        }
                         .onScrollGeometryChange(for: HorizontalPagerGeometry.self) { geo in
                             HorizontalPagerGeometry(
                                 containerWidth: geo.containerSize.width,
@@ -3778,6 +3792,15 @@ public struct PageFeedView: View {
             if ((!hasLoaded && !hasFailed) || isLoadingTab) && rows.isEmpty {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .task(id: "\(tabID)-\(isCurrentTab)-\(didResolveInitialLayout)-\(isLoadingTab)") {
+                        guard !subTabs.isEmpty,
+                              isCurrentTab,
+                              didResolveInitialLayout,
+                              !loadedTabs.contains(tabID),
+                              !loadingTabs.contains(tabID),
+                              !failedTabs.contains(tabID) else { return }
+                        await loadSubTab(tabID: tabID, url: tabURL, force: false)
+                    }
             } else if hasFailed && rows.isEmpty {
                 ContentUnavailableView {
                     Label("加载失败", systemImage: "exclamationmark.triangle")

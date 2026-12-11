@@ -197,6 +197,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         weak var hostView: WheelHostView?
         private var edgeTapGesture: UITapGestureRecognizer?
         private var edgePanGesture: WheelDirectionalPanGestureRecognizer?
+        private var edgeLongPressGesture: UILongPressGestureRecognizer?
         private var dismissPanGesture: WheelDirectionalPanGestureRecognizer?
 
         private let selectionFeedback = UISelectionFeedbackGenerator()
@@ -206,6 +207,8 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         private var longPressStartY: CGFloat = 0
         private var longPressDidMoveInFocus = false
         private var didSummonDuringEdgePan = false
+        private var hasExpandedFromVerticalDrag = false
+        private var lastEdgePanY: CGFloat = 0
         private var didDismissDuringPan = false
         private var focusCollapseTask: Task<Void, Never>?
 
@@ -226,6 +229,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
                       !hostView.scrollView.isDecelerating else { return }
                 hostView.setFocused(false, previewIndex: hostView.committedIndex, animated: true)
                 self.onFocusChangedCallback?(false)
+                hostView.flushPendingEdgeMinimizedIfNeeded(animated: true)
             }
         }
 
@@ -251,6 +255,14 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
             view.addGestureRecognizer(edgeTap)
             edgeTapGesture = edgeTap
 
+            let edgeLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleEdgeLongPress(_:)))
+            edgeLongPress.minimumPressDuration = 0.18
+            edgeLongPress.allowableMovement = 10
+            edgeLongPress.cancelsTouchesInView = false
+            edgeLongPress.delegate = self
+            view.addGestureRecognizer(edgeLongPress)
+            edgeLongPressGesture = edgeLongPress
+
             let edgePan = WheelDirectionalPanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
             edgePan.cancelsTouchesInView = true
             edgePan.delegate = self
@@ -264,25 +276,43 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
             dismissPanGesture = dismissPan
 
             view.onEdgeStateSync = { [weak self] minimized in
-                self?.edgeTapGesture?.isEnabled = minimized
-                self?.edgePanGesture?.isEnabled = minimized
-                self?.dismissPanGesture?.isEnabled = !minimized
+                guard let self else { return }
+                self.edgeTapGesture?.isEnabled = minimized
+                if !self.hasExpandedFromVerticalDrag {
+                    self.edgePanGesture?.isEnabled = minimized
+                }
+                if !self.isLongPressing {
+                    self.edgeLongPressGesture?.isEnabled = minimized
+                }
+                self.dismissPanGesture?.isEnabled = !minimized
             }
             view.onFocusForcedReset = { [weak self] in
-                self?.cancelFocusCollapse()
-                self?.isLongPressing = false
-                self?.longPressDidMoveInFocus = false
-                self?.onFocusChangedCallback?(false)
+                guard let self else { return }
+                self.cancelFocusCollapse()
+                self.isLongPressing = false
+                self.longPressDidMoveInFocus = false
+                if let minimized = self.hostView?.isEdgeMinimized {
+                    self.edgeLongPressGesture?.isEnabled = minimized
+                }
+                Task { @MainActor [weak self] in
+                    self?.onFocusChangedCallback?(false)
+                }
             }
         }
 
         public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let hostView else { return true }
-            if gestureRecognizer === edgeTapGesture || gestureRecognizer === edgePanGesture {
-                return hostView.isEdgeMinimized && !hostView.isDialFocused
+            if gestureRecognizer === edgeTapGesture {
+                return hostView.isEdgeMinimized && !hostView.isDialFocused && !isLongPressing
+            }
+            if gestureRecognizer === edgeLongPressGesture {
+                return hostView.isEdgeMinimized && !hostView.isDialFocused && !hasExpandedFromVerticalDrag && !didSummonDuringEdgePan
+            }
+            if gestureRecognizer === edgePanGesture {
+                return (hostView.isEdgeMinimized || hasExpandedFromVerticalDrag) && !hostView.isDialFocused && !isLongPressing
             }
             if gestureRecognizer === dismissPanGesture {
-                guard !hostView.isEdgeMinimized, !hostView.isDialFocused,
+                guard !hostView.isEdgeMinimized, !hostView.isDialFocused, !isLongPressing, !hasExpandedFromVerticalDrag,
                       let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
                 let velocity = pan.velocity(in: hostView)
                 return velocity.x > 24 && abs(velocity.x) > abs(velocity.y) * 1.1
@@ -298,6 +328,9 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
             if gestureRecognizer === edgePanGesture || otherGestureRecognizer === edgePanGesture {
                 return false
             }
+            if gestureRecognizer === edgeLongPressGesture || otherGestureRecognizer === edgeLongPressGesture {
+                return false
+            }
             if gestureRecognizer === dismissPanGesture || otherGestureRecognizer === dismissPanGesture {
                 return false
             }
@@ -309,26 +342,51 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         }
 
         @objc private func handleEdgeTap(_ gesture: UITapGestureRecognizer) {
-            guard gesture.state == .ended, let hostView, hostView.isEdgeMinimized else { return }
+            guard gesture.state == .ended, let hostView, hostView.isEdgeMinimized, !isLongPressing else { return }
             triggerEdgeSummon()
         }
 
         @objc private func handleEdgePan(_ gesture: UIPanGestureRecognizer) {
-            guard let hostView, hostView.isEdgeMinimized else { return }
+            guard let hostView, (hostView.isEdgeMinimized || hasExpandedFromVerticalDrag) else { return }
+            guard !isLongPressing else { return }
+            let locationY = gesture.location(in: hostView).y
             switch gesture.state {
             case .began:
                 didSummonDuringEdgePan = false
+                hasExpandedFromVerticalDrag = false
+                lastEdgePanY = locationY
                 selectionFeedback.prepare()
             case .changed:
-                guard !didSummonDuringEdgePan else { return }
-                let translation = gesture.translation(in: hostView)
-                let velocity = gesture.velocity(in: hostView)
-                if translation.x <= -7 || abs(translation.y) >= 12 || (velocity.x < -120 && abs(velocity.x) > abs(velocity.y)) {
-                    didSummonDuringEdgePan = true
-                    triggerEdgeSummon()
+                let deltaY = locationY - lastEdgePanY
+                lastEdgePanY = locationY
+                if !didSummonDuringEdgePan {
+                    let translation = gesture.translation(in: hostView)
+                    let velocity = gesture.velocity(in: hostView)
+                    if abs(translation.y) >= 6 && abs(translation.y) >= abs(translation.x) * 0.85 {
+                        hasExpandedFromVerticalDrag = true
+                        didSummonDuringEdgePan = true
+                        lastDetentIndex = hostView.clampedIndex(Int(round(hostView.currentContinuousIndex)))
+                        triggerEdgeSummon()
+                        hostView.applyContinuousDragDelta(translation.y)
+                    } else if translation.x <= -7 || (velocity.x < -120 && abs(velocity.x) > abs(velocity.y)) {
+                        didSummonDuringEdgePan = true
+                        hasExpandedFromVerticalDrag = false
+                        triggerEdgeSummon()
+                    }
+                } else if hasExpandedFromVerticalDrag {
+                    hostView.applyContinuousDragDelta(deltaY)
                 }
             case .ended, .cancelled, .failed:
+                if hasExpandedFromVerticalDrag {
+                    let target = hostView.snapToNearestItem(animated: true)
+                    if target != hostView.committedIndex {
+                        hostView.committedIndex = target
+                        onSelectIndex?(target)
+                    }
+                }
+                hasExpandedFromVerticalDrag = false
                 didSummonDuringEdgePan = false
+                edgePanGesture?.isEnabled = hostView.isEdgeMinimized
             default:
                 break
             }
@@ -380,7 +438,30 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         }
 
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-            guard let hostView, !hostView.isEdgeMinimized else { return }
+            guard let hostView, !hostView.isEdgeMinimized || isLongPressing else { return }
+            handleFocusLongPress(gesture, hostView: hostView, summonFromEdge: false)
+        }
+
+        @objc private func handleEdgeLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard let hostView, (hostView.isEdgeMinimized || isLongPressing) else { return }
+            if gesture.state == .began {
+                guard !hasExpandedFromVerticalDrag, !didSummonDuringEdgePan else { return }
+            }
+            handleFocusLongPress(gesture, hostView: hostView, summonFromEdge: true)
+            if matchesTerminalState(gesture.state) {
+                edgeLongPressGesture?.isEnabled = hostView.isEdgeMinimized
+            }
+        }
+
+        private func matchesTerminalState(_ state: UIGestureRecognizer.State) -> Bool {
+            state == .ended || state == .cancelled || state == .failed
+        }
+
+        private func handleFocusLongPress(
+            _ gesture: UILongPressGestureRecognizer,
+            hostView: WheelHostView,
+            summonFromEdge: Bool
+        ) {
             let location = gesture.location(in: hostView)
             switch gesture.state {
             case .began:
@@ -396,6 +477,9 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
                 impactFeedback.impactOccurred()
                 hostView.setFocused(true, previewIndex: anchorIdx, animated: true)
                 onFocusChangedCallback?(true)
+                if summonFromEdge {
+                    onExpandFromEdgeCallback?()
+                }
             case .changed:
                 guard hostView.isDialFocused else { return }
                 if !longPressDidMoveInFocus && abs(location.y - longPressStartY) >= 8 {
@@ -454,7 +538,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
             let contIdx = hostView.currentContinuousIndex
             hostView.layoutWheel(continuousIndex: contIdx)
 
-            if scrollView.isDragging || scrollView.isDecelerating {
+            if scrollView.isDragging || scrollView.isDecelerating || hasExpandedFromVerticalDrag {
                 let nearest = hostView.clampedIndex(Int(round(contIdx)))
                 if nearest != lastDetentIndex {
                     lastDetentIndex = nearest
@@ -521,10 +605,12 @@ private final class WheelDirectionalPanGestureRecognizer: UIPanGestureRecognizer
 
 @MainActor
 public final class WheelHostView: UIView {
-    static func compactWheelHeight(itemCount: Int) -> CGFloat {
+    static func compactWheelHeight(itemCount: Int, maxAvailableHeight: CGFloat = 680) -> CGFloat {
         guard itemCount > 1 else { return 52 }
-        let visibleCount = min(itemCount, 7)
-        return CGFloat(visibleCount) * 30 + 22
+        let visibleCount = min(itemCount, 9)
+        let raw = CGFloat(visibleCount) * 30 + 22
+        let maxSafe = max(142, maxAvailableHeight * 0.45)
+        return min(raw, maxSafe)
     }
     let scrollView = UIScrollView()
     let stageView = UIView()
@@ -544,6 +630,7 @@ public final class WheelHostView: UIView {
     private(set) var isDialFocused = false
     private(set) var isEdgeMinimized = false
     private(set) var focusedPreviewIndex: Int?
+    private var pendingEdgeMinimized: Bool?
     var maxExpandedHeight: CGFloat = 520
 
     var onEdgeStateSync: ((Bool) -> Void)?
@@ -643,7 +730,9 @@ public final class WheelHostView: UIView {
 
     public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if isEdgeMinimized && !isDialFocused {
-            let hitRect = CGRect(x: bounds.width - 42, y: bounds.midY - 52, width: 60, height: 104)
+            let top = bounds.midY - 68
+            let bottom = min(bounds.height + 8, bounds.midY + 68)
+            let hitRect = CGRect(x: bounds.width - 42, y: top, width: 60, height: max(96, bottom - top))
             return hitRect.contains(point)
         }
         if isDialFocused {
@@ -741,10 +830,10 @@ public final class WheelHostView: UIView {
 
         let savedEdgeTransform = edgeIndicatorView.transform
         edgeIndicatorView.transform = .identity
-        edgeIndicatorView.frame = CGRect(x: bounds.width + 12 - 18, y: bounds.midY - 38, width: 18, height: 76)
-        edgeTopTick.frame = CGRect(x: 14.75, y: 6, width: 2.5, height: 7)
-        edgeMainPill.frame = CGRect(x: 14, y: 17, width: 4, height: 42)
-        edgeBottomTick.frame = CGRect(x: 14.75, y: 63, width: 2.5, height: 7)
+        edgeIndicatorView.frame = CGRect(x: bounds.width + 12 - 18, y: bounds.midY - 53, width: 18, height: 106)
+        edgeTopTick.frame = CGRect(x: 14.75, y: 6, width: 2.5, height: 10)
+        edgeMainPill.frame = CGRect(x: 14, y: 21, width: 4, height: 64)
+        edgeBottomTick.frame = CGRect(x: 14.75, y: 90, width: 2.5, height: 10)
         edgeIndicatorView.transform = savedEdgeTransform
 
         let sizeChanged = bounds.size != lastBoundsSize
@@ -763,9 +852,21 @@ public final class WheelHostView: UIView {
 
     func setEdgeMinimized(_ minimized: Bool, animated: Bool) {
         if minimized && isDialFocused {
-            setFocused(false, previewIndex: committedIndex, animated: animated)
-            onFocusForcedReset?()
+            // Preserve the post-release focus hold and avoid mutating SwiftUI focus state synchronously inside updateUIView.
+            pendingEdgeMinimized = true
+            return
         }
+        pendingEdgeMinimized = nil
+        applyEdgeMinimizedState(minimized, animated: animated)
+    }
+
+    func flushPendingEdgeMinimizedIfNeeded(animated: Bool) {
+        guard !isDialFocused, let pending = pendingEdgeMinimized else { return }
+        pendingEdgeMinimized = nil
+        applyEdgeMinimizedState(pending, animated: animated)
+    }
+
+    private func applyEdgeMinimizedState(_ minimized: Bool, animated: Bool) {
         guard isEdgeMinimized != minimized || (!animated && abs(edgeMorphProgress - (minimized ? 1 : 0)) > 0.001) else {
             return
         }
@@ -1179,13 +1280,80 @@ public struct CategoryWheelFocusScrim: View {
     }
 }
 
-/// Shared bottom-right dock hosting `FloatingCategoryWheel` with native UIKit edge-morphing
-/// and upward full-list focus expansion.
+private struct CategoryWheelSoftBackdrop: View {
+    let isVisible: Bool
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color(uiColor: .systemBackground).opacity(0.14))
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .black.opacity(0.32), location: 0.28),
+                            .init(color: .black.opacity(0.84), location: 0.64),
+                            .init(color: .black, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .black, location: 0.22),
+                            .init(color: .black, location: 0.78),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+
+            Rectangle()
+                .fill(.thinMaterial)
+                .overlay(Color(uiColor: .systemBackground).opacity(0.10))
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .clear, location: 0.18),
+                            .init(color: .black.opacity(0.88), location: 0.68),
+                            .init(color: .black, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.06),
+                            .init(color: .black, location: 0.28),
+                            .init(color: .black, location: 0.72),
+                            .init(color: .clear, location: 0.94)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+        }
+        .opacity(isVisible ? 1 : 0)
+        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isVisible)
+    }
+}
+
+/// Shared bottom-right dock hosting `FloatingCategoryWheel` with native UIKit edge-morphing,
+/// seamless `.soft`-like feathered backdrop mist, and upward full-list focus expansion.
 public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
     public let items: [Item]
     public let selection: Item?
     public let titleProvider: (Item) -> String
     public let isEdgeMinimized: Bool
+    public let isWheelFocused: Bool
     public let maxExpandedHeight: CGFloat
     public var onSelect: (Item) -> Void
     public var onReselect: ((Item) -> Void)?
@@ -1198,6 +1366,7 @@ public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.
         selection: Item?,
         titleProvider: @escaping (Item) -> String,
         isEdgeMinimized: Bool = false,
+        isWheelFocused: Bool = false,
         maxExpandedHeight: CGFloat = 520,
         onSelect: @escaping (Item) -> Void,
         onReselect: ((Item) -> Void)? = nil,
@@ -1209,6 +1378,7 @@ public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.
         self.selection = selection
         self.titleProvider = titleProvider
         self.isEdgeMinimized = isEdgeMinimized
+        self.isWheelFocused = isWheelFocused
         self.maxExpandedHeight = maxExpandedHeight
         self.onSelect = onSelect
         self.onReselect = onReselect
@@ -1218,19 +1388,32 @@ public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.
     }
 
     public var body: some View {
-        let compactHeight = WheelHostView.compactWheelHeight(itemCount: items.count)
-        FloatingCategoryWheel(
-            items: items,
-            selection: selection,
-            titleProvider: titleProvider,
-            isEdgeMinimized: isEdgeMinimized,
-            maxExpandedHeight: maxExpandedHeight,
-            onSelect: onSelect,
-            onReselect: onReselect,
-            onFocusChanged: onFocusChanged,
-            onExpandFromEdge: onExpandFromEdge,
-            onMinimizeToEdge: onMinimizeToEdge
+        let compactHeight = WheelHostView.compactWheelHeight(
+            itemCount: items.count,
+            maxAvailableHeight: maxExpandedHeight
         )
+        let showSoftBackdrop = !isEdgeMinimized && !isWheelFocused && items.count > 1
+
+        ZStack(alignment: .trailing) {
+            CategoryWheelSoftBackdrop(isVisible: showSoftBackdrop)
+                .frame(width: 162, height: compactHeight + 24)
+                .offset(x: 16)
+                .allowsHitTesting(false)
+
+            FloatingCategoryWheel(
+                items: items,
+                selection: selection,
+                titleProvider: titleProvider,
+                isEdgeMinimized: isEdgeMinimized,
+                maxExpandedHeight: maxExpandedHeight,
+                onSelect: onSelect,
+                onReselect: onReselect,
+                onFocusChanged: onFocusChanged,
+                onExpandFromEdge: onExpandFromEdge,
+                onMinimizeToEdge: onMinimizeToEdge
+            )
+            .frame(width: 124, height: compactHeight, alignment: .trailing)
+        }
         .frame(width: 124, height: compactHeight, alignment: .trailing)
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: compactHeight)
         .accessibilityLabel(isEdgeMinimized ? "呼出分类滚轮" : "分类滚轮")
@@ -1282,6 +1465,7 @@ private struct BottomCategoryWheelModifier<Item: Identifiable & Hashable>: ViewM
                             selection: selection,
                             titleProvider: titleProvider,
                             isEdgeMinimized: isEdgeMinimized,
+                            isWheelFocused: isWheelFocused,
                             maxExpandedHeight: containerHeight,
                             onSelect: onSelect,
                             onReselect: onReselect,
@@ -1849,9 +2033,9 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
         self.stripHeight = initialStripHeight
     }
 
-    public func activateInitialTab(_ tab: TabKey) {
+    public func activateInitialTab(_ tab: TabKey, replacingPlaceholder: Bool = false) {
         visitedTabs.insert(tab)
-        if activeTab == nil {
+        if activeTab == nil || replacingPlaceholder {
             activeTab = tab
         }
     }

@@ -411,6 +411,7 @@ public struct HomeView: View {
             selection: followViewModel.segment,
             titleProvider: { $0.rawValue },
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
+            isWheelFocused: isWheelFocused,
             maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 54)),
             onSelect: { seg in
                 withAnimation(.snappy(duration: 0.24)) {
@@ -441,6 +442,7 @@ public struct HomeView: View {
             selection: viewModel.selectedSubCategoryByTab[tab],
             titleProvider: \.title,
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
+            isWheelFocused: isWheelFocused,
             maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 54)),
             onSelect: { item in
                 fabState.expandForScrollToTop(pageID: HomeDisplayTab.builtin(tab).id)
