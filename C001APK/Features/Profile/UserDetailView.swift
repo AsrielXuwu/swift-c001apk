@@ -1,5 +1,6 @@
 import CoolapkKit
 import SwiftUI
+import UIKit
 
 public struct UserDetailView: View {
     public let uid: String
@@ -511,6 +512,17 @@ public struct UserDetailView: View {
                     Text(profile.bio)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = profile.bio
+                                appState.showToast("已复制签名")
+                            } label: {
+                                Label("复制签名", systemImage: "doc.on.doc")
+                            }
+                        }
                 }
 
                 userAttributeChips(profile)
