@@ -6,6 +6,10 @@ public struct EmojiPickerView: View {
         case coolapk = "酷安"
         case niuniu = "牛牛"
         case coin = "酷币"
+        case extended = "扩展"
+        case tieba = "贴吧"
+        case weibo = "微博"
+        case qq = "QQ"
         case unicode = "Emoji"
 
         public var id: String { rawValue }
@@ -44,7 +48,7 @@ public struct EmojiPickerView: View {
 
     private var availableCategories: [Category] {
         if recentItems.isEmpty {
-            return [.coolapk, .niuniu, .coin, .unicode]
+            return [.coolapk, .niuniu, .coin, .extended, .tieba, .weibo, .qq, .unicode]
         }
         return Category.allCases
     }
@@ -68,6 +72,14 @@ public struct EmojiPickerView: View {
             return EmojiBundleStore.officialNiuniuNames
         case .coin:
             return EmojiBundleStore.officialCoinNames
+        case .extended:
+            return EmojiBundleStore.extendedCoolapkNames
+        case .tieba:
+            return EmojiBundleStore.tiebaEmojiNames
+        case .weibo:
+            return EmojiBundleStore.weiboEmojiNames
+        case .qq:
+            return EmojiBundleStore.qqEmojiNames
         case .unicode:
             return Self.unicodeEmojis
         }
@@ -174,7 +186,7 @@ public struct EmojiPickerView: View {
     }
 
     private func recordRecent(_ item: String) {
-        guard EmojiBundleStore.isOfficialEmojiToken(item) || Self.unicodeEmojiSet.contains(item) else {
+        guard EmojiBundleStore.isSupportedEmojiToken(item) || Self.unicodeEmojiSet.contains(item) else {
             return
         }
         var next = recentItems.filter { $0 != item }
@@ -189,7 +201,7 @@ public struct EmojiPickerView: View {
     private static func loadRecentItems() -> [String] {
         let raw = UserDefaults.standard.stringArray(forKey: recentStorageKey) ?? []
         let filtered = raw.filter {
-            !$0.isEmpty && (EmojiBundleStore.isOfficialEmojiToken($0) || unicodeEmojiSet.contains($0))
+            !$0.isEmpty && (EmojiBundleStore.isSupportedEmojiToken($0) || unicodeEmojiSet.contains($0))
         }
         if filtered != raw {
             UserDefaults.standard.set(filtered, forKey: recentStorageKey)

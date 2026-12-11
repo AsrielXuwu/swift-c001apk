@@ -69,9 +69,63 @@ public enum EmojiBundleStore {
         "[新酷币1$]", "[新酷币2$]", "[新酷币5$]", "[新酷币1€]", "[新酷币2€]", "[新酷币5€]"
     ])
 
-    public static let allNames: [String] = officialCoolapkNames + officialNiuniuNames + officialCoinNames
+    public static let extendedCoolapkNames: [String] = filterExistingNames([
+        "[Blob滑稽]", "[Google滑稽]", "[SegoeUI滑稽]", "[dw哭]", "[NO]", "[笑哭再见]", "[牛牛]", "[酷币空]",
+        "[doge互粉]", "[doge口罩]", "[doge吃惊]", "[doge吃瓜]", "[doge告辞]", "[doge并不简单]",
+        "[doge期待]", "[doge汗]", "[doge疑问]", "[doge装酷]", "[doge酷]", "[doge问号]", "[doge飞吻]",
+        "[喵喵互粉]", "[喵喵再见]", "[喵喵原谅ta]", "[喵喵口罩]", "[喵喵吃惊]", "[喵喵吃瓜]",
+        "[喵喵告辞]", "[喵喵呵斥]", "[喵喵并不简单]", "[喵喵期待]", "[喵喵汗]", "[喵喵疑问]",
+        "[喵喵笑哭]", "[喵喵装酷]", "[喵喵鄙视]", "[喵喵酷]", "[喵喵问号]", "[喵喵飞吻]"
+    ])
 
-    private static let officialTokenSet: Set<String> = Set(allNames)
+    public static let tiebaEmojiNames: [String] = filterExistingNames([
+        "(传统滑稽)", "(滑稽)", "(流汗滑稽)", "(受虐滑稽)", "(cos滑稽)", "(斗鸡眼滑稽)", "(墨镜滑稽)", "(小嘴滑稽)",
+        "(稽滑)", "(滑稽炸)", "(柯基暗中观察)", "(暗中观察)", "(黑头瞪眼)", "(黑头高兴)",
+        "(haha)", "(OK)", "(sofa)", "(what)", "(三道杠)", "(不高兴)", "(乖)", "(你懂的)", "(便便)",
+        "(冷)", "(勉强)", "(吃瓜)", "(吐)", "(吐舌)", "(呀咩爹)", "(呵呵)", "(呼~)", "(咦)",
+        "(哈哈)", "(哼)", "(啊)", "(喝酒)", "(喷)", "(嘿嘿嘿)", "(噗)", "(困成狗)", "(大拇指)",
+        "(太开心)", "(太阳)", "(委屈)", "(小乖)", "(小红脸)", "(开心)", "(弱)", "(彩虹)", "(微微一笑)",
+        "(心碎)", "(怒)", "(惊哭)", "(惊讶)", "(懒得理)", "(托腮)", "(挖鼻)", "(捂嘴笑)", "(摊手)",
+        "(星星月亮)", "(欢呼)", "(汗)", "(泪)", "(灯泡)", "(爱心)", "(犀利)", "(狂汗)", "(玫瑰)",
+        "(疑问)", "(真棒)", "(睡觉)", "(礼物)", "(突然兴奋)", "(笑尿)", "(笑眼)", "(紧张)", "(红领巾)",
+        "(纸巾)", "(胜利)", "(花心)", "(茶杯)", "(药丸)", "(蛋糕)", "(蜡烛)", "(鄙视)", "(酷)",
+        "(酸爽)", "(钱)", "(钱币)", "(阴险)", "(音乐)", "(香蕉)", "(黑线)"
+    ])
+
+    public static let weiboEmojiNames: [String] = filterExistingNames([
+        "[w→_→]", "[wpy交易]", "[wv5]", "[ww亲亲]", "[w爱你]", "[w奥特曼]", "[w拜拜]", "[w悲伤]", "[w鄙视]", "[w闭嘴]",
+        "[w并不简单]", "[w操练]", "[w馋嘴]", "[w吃瓜]", "[w吃惊]", "[w打哈欠]", "[w打脸]", "[w蛋糕]", "[w调皮]", "[w定]",
+        "[w哆啦a梦吃惊]", "[w哆啦a梦色]", "[w哆啦a梦笑]", "[w肥皂]", "[w感冒]", "[w干杯]", "[w给力]", "[w鼓掌]", "[w广而告之]", "[w跪了]",
+        "[w哈哈]", "[w害羞]", "[w呵呵]", "[w黑线]", "[w嘿嘿嘿]", "[w哼]", "[w互粉]", "[w花心]", "[w急眼]", "[w囧]",
+        "[w可爱]", "[w可怜]", "[w哭]", "[w酷]", "[w酷币]", "[w困]", "[w懒得理你]", "[w累]", "[w旅行]", "[w萌]",
+        "[w男孩儿]", "[w怒~]", "[w怒骂]", "[w女孩儿]", "[w啤酒鸡腿]", "[w钱]", "[w傻眼]", "[w神马]", "[w神兽]", "[w生病]",
+        "[w失望]", "[w帅]", "[w睡觉]", "[w思考]", "[w太开心]", "[w摊手]", "[w舔]", "[w偷笑]", "[w吐]", "[w兔子]",
+        "[w挖鼻屎]", "[w委屈]", "[w我美吗]", "[w捂脸哭]", "[w嘻嘻]", "[w喜]", "[w小样儿]", "[w笑哭]", "[w新浪]", "[w熊猫]",
+        "[w嘘]", "[w压岁钱]", "[w疑问]", "[w阴险]", "[w右哼哼]", "[w晕]", "[w再见]", "[w织毛衣]", "[w猪头]", "[w抓狂]",
+        "[w左哼哼]", "[w左哼哼哭]"
+    ])
+
+    public static let qqEmojiNames: [String] = filterExistingNames([
+        "[爱你]", "[爱情]", "[闭嘴]", "[便便]", "[擦汗]", "[差劲]", "[大兵]", "[大哭]", "[蛋糕]", "[刀]",
+        "[得意]", "[调皮]", "[发抖]", "[饭]", "[飞吻]", "[奋斗]", "[尴尬]", "[勾引]", "[鼓掌]", "[哈哈]",
+        "[哈欠]", "[憨笑]", "[嘿嘿]", "[饥饿]", "[奸笑]", "[惊恐]", "[惊喜]", "[咖啡]", "[骷髅]", "[快哭了]",
+        "[困]", "[篮球]", "[泪奔]", "[冷汗]", "[礼物]", "[流汗]", "[卖萌]", "[怄火]", "[啤酒]", "[瓢虫]",
+        "[乒乓]", "[敲打]", "[糗大了]", "[拳头]", "[骚扰]", "[闪电]", "[胜利]", "[示爱]", "[衰]", "[太阳]",
+        "[舔]", "[跳跳]", "[吐]", "[握手]", "[西瓜]", "[吓]", "[小纠结]", "[斜眼笑]", "[嘘]", "[拥抱]",
+        "[幽灵]", "[右哼哼]", "[月亮]", "[晕]", "[炸弹]", "[折磨]", "[咒骂]", "[猪头]", "[抓狂]", "[转圈]",
+        "[足球]", "[左哼哼]"
+    ])
+
+    public static let officialAllNames: [String] = officialCoolapkNames + officialNiuniuNames + officialCoinNames
+
+    public static let allNames: [String] = officialAllNames
+        + extendedCoolapkNames
+        + tiebaEmojiNames
+        + weiboEmojiNames
+        + qqEmojiNames
+
+    private static let officialTokenSet: Set<String> = Set(officialAllNames)
+    private static let supportedTokenSet: Set<String> = Set(allNames)
 
     private static let tokenAliases: [String: String] = [
         "[点赞]": "[牛牛点赞]",
@@ -83,6 +137,10 @@ public enum EmojiBundleStore {
 
     public static func isOfficialEmojiToken(_ name: String) -> Bool {
         officialTokenSet.contains(name)
+    }
+
+    public static func isSupportedEmojiToken(_ name: String) -> Bool {
+        supportedTokenSet.contains(name)
     }
 
     private static func filterExistingNames(_ names: [String]) -> [String] {

@@ -258,24 +258,27 @@ public struct RichEmojiTextEditor: UIViewRepresentable {
         var index = plain.startIndex
 
         while index < plain.endIndex {
-            if plain[index] == "[",
-               let close = plain[index...].firstIndex(of: "]"),
-               plain.distance(from: index, to: close) <= 20 {
-                let token = String(plain[index...close])
-                if !token.contains("\n"),
-                   EmojiBundleStore.isOfficialEmojiToken(token),
-                   let image = EmojiBundleStore.image(named: token) {
-                    let attachment = CoolapkEmojiAttachment(token: token, image: image, font: font)
-                    let attr = NSMutableAttributedString(attachment: attachment)
-                    attr.addAttributes(baseAttrs, range: NSRange(location: 0, length: attr.length))
-                    result.append(attr)
-                    index = plain.index(after: close)
-                    continue
+            let ch = plain[index]
+            if ch == "[" || ch == "(" {
+                let closing: Character = (ch == "[") ? "]" : ")"
+                if let close = plain[index...].firstIndex(of: closing),
+                   plain.distance(from: index, to: close) <= 20 {
+                    let token = String(plain[index...close])
+                    if !token.contains("\n"),
+                       EmojiBundleStore.isSupportedEmojiToken(token),
+                       let image = EmojiBundleStore.image(named: token) {
+                        let attachment = CoolapkEmojiAttachment(token: token, image: image, font: font)
+                        let attr = NSMutableAttributedString(attachment: attachment)
+                        attr.addAttributes(baseAttrs, range: NSRange(location: 0, length: attr.length))
+                        result.append(attr)
+                        index = plain.index(after: close)
+                        continue
+                    }
                 }
             }
 
             var end = plain.index(after: index)
-            while end < plain.endIndex, plain[end] != "[" {
+            while end < plain.endIndex, plain[end] != "[", plain[end] != "(" {
                 end = plain.index(after: end)
             }
             let chunk = String(plain[index..<end])
@@ -433,7 +436,7 @@ public struct RichEmojiTextEditor: UIViewRepresentable {
             lastKnownSelection = richView.selectedRange
 
             if richView.markedTextRange == nil {
-                convertOfficialEmojiTokensInStorage(of: richView)
+                convertEmojiTokensInStorage(of: richView)
             }
 
             syncAfterMutation(in: richView)
@@ -462,7 +465,7 @@ public struct RichEmojiTextEditor: UIViewRepresentable {
             }
         }
 
-        private func convertOfficialEmojiTokensInStorage(of textView: RichEmojiUITextView) {
+        private func convertEmojiTokensInStorage(of textView: RichEmojiUITextView) {
             let storage = textView.textStorage
             guard storage.length > 0 else { return }
 
@@ -473,12 +476,13 @@ public struct RichEmojiTextEditor: UIViewRepresentable {
             ]
 
             let fullNSString = storage.string as NSString
+            let openChars = CharacterSet(charactersIn: "[(")
             var replacements: [(range: NSRange, attachment: CoolapkEmojiAttachment)] = []
 
             var searchLocation = 0
             while searchLocation < fullNSString.length {
-                let openRange = fullNSString.range(
-                    of: "[",
+                let openRange = fullNSString.rangeOfCharacter(
+                    from: openChars,
                     options: [],
                     range: NSRange(location: searchLocation, length: fullNSString.length - searchLocation)
                 )
@@ -488,8 +492,9 @@ public struct RichEmojiTextEditor: UIViewRepresentable {
                 let maxSearchLength = min(20, fullNSString.length - afterOpen)
                 guard maxSearchLength > 0 else { break }
 
+                let closingSymbol = fullNSString.substring(with: openRange) == "[" ? "]" : ")"
                 let closeRange = fullNSString.range(
-                    of: "]",
+                    of: closingSymbol,
                     options: [],
                     range: NSRange(location: afterOpen, length: maxSearchLength)
                 )
@@ -505,7 +510,7 @@ public struct RichEmojiTextEditor: UIViewRepresentable {
                 let candidate = fullNSString.substring(with: tokenRange)
                 if !candidate.contains("\n"),
                    !candidate.contains("\u{FFFC}"),
-                   EmojiBundleStore.isOfficialEmojiToken(candidate),
+                   EmojiBundleStore.isSupportedEmojiToken(candidate),
                    let image = EmojiBundleStore.image(named: candidate) {
                     let attachment = CoolapkEmojiAttachment(token: candidate, image: image, font: font)
                     replacements.append((tokenRange, attachment))
