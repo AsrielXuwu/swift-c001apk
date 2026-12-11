@@ -221,6 +221,9 @@ public struct TopicDetailView: View {
                 },
                 onExpandFromEdge: {
                     headerScroll.expandWheel()
+                },
+                onMinimizeToEdge: {
+                    headerScroll.minimizeWheel()
                 }
             )
             .c001PageBackground()
@@ -983,6 +986,9 @@ public struct ProductDetailView: View {
                 },
                 onExpandFromEdge: {
                     headerScroll.expandWheel()
+                },
+                onMinimizeToEdge: {
+                    headerScroll.minimizeWheel()
                 }
             )
             .c001PageBackground()
@@ -2782,6 +2788,9 @@ public struct CollectionDetailView: View {
                 },
                 onExpandFromEdge: {
                     headerScroll.expandWheel()
+                },
+                onMinimizeToEdge: {
+                    headerScroll.minimizeWheel()
                 }
             )
             .onChange(of: scrolledTabID) { _, next in

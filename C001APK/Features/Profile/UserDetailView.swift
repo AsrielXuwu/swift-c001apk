@@ -187,6 +187,9 @@ public struct UserDetailView: View {
                 },
                 onExpandFromEdge: {
                     headerScroll.expandWheel()
+                },
+                onMinimizeToEdge: {
+                    headerScroll.minimizeWheel()
                 }
             )
             .c001PageBackground()

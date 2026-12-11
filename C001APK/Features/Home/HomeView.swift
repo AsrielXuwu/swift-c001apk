@@ -411,7 +411,7 @@ public struct HomeView: View {
             selection: followViewModel.segment,
             titleProvider: { $0.rawValue },
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
-            maxExpandedHeight: homeContainerHeight,
+            maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 54)),
             onSelect: { seg in
                 withAnimation(.snappy(duration: 0.24)) {
                     followViewModel.segment = seg
@@ -428,6 +428,9 @@ public struct HomeView: View {
             },
             onExpandFromEdge: {
                 fabState.expandWheel(pageID: "follow-\(followViewModel.segment.rawValue)")
+            },
+            onMinimizeToEdge: {
+                fabState.minimizeWheel(pageID: "follow-\(followViewModel.segment.rawValue)")
             }
         )
     }
@@ -438,7 +441,7 @@ public struct HomeView: View {
             selection: viewModel.selectedSubCategoryByTab[tab],
             titleProvider: \.title,
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
-            maxExpandedHeight: homeContainerHeight,
+            maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 54)),
             onSelect: { item in
                 fabState.expandForScrollToTop(pageID: HomeDisplayTab.builtin(tab).id)
                 Task { await viewModel.selectSubCategory(item, for: tab, appState: appState) }
@@ -454,6 +457,9 @@ public struct HomeView: View {
             },
             onExpandFromEdge: {
                 fabState.expandWheel(pageID: HomeDisplayTab.builtin(tab).id)
+            },
+            onMinimizeToEdge: {
+                fabState.minimizeWheel(pageID: HomeDisplayTab.builtin(tab).id)
             }
         )
     }
@@ -1150,6 +1156,14 @@ private final class HomeFabState {
         manualWheelExpandFloorByPageID[pageID] = offsetsByPageID[pageID] ?? 0
         if isWheelEdgeMinimized {
             isWheelEdgeMinimized = false
+        }
+    }
+
+    func minimizeWheel(pageID: String) {
+        upwardWheelPull = 0
+        manualWheelExpandFloorByPageID[pageID] = nil
+        if !isWheelEdgeMinimized {
+            isWheelEdgeMinimized = true
         }
     }
 }
