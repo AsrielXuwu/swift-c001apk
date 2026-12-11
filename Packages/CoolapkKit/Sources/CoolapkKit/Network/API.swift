@@ -1668,11 +1668,30 @@ public enum API: Sendable {
     }
 
     public static func deleteReply(id: String) async throws {
-        _ = try await client.post("/v6/feed/deleteReply", ["id": id])
+        let json = try await client.post("/v6/feed/deleteReply", [:], query: ["id": id])
+        try assertMutationSucceeded(json, fallbackMessage: "删除评论失败")
     }
 
     public static func deleteFeed(id: String) async throws {
-        _ = try await client.post("/v6/feed/delete", ["id": id])
+        let json = try await client.post("/v6/feed/deleteFeed", [:], query: ["id": id])
+        try assertMutationSucceeded(json, fallbackMessage: "删除动态失败")
+    }
+
+    private static func assertMutationSucceeded(_ json: JSON, fallbackMessage: String) throws {
+        let message = json.message.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if message.contains("登录") {
+            throw APIError.unauthorized
+        }
+        if json.status.exists, json.status.int < 0 {
+            throw APIError.message(message.isEmpty ? fallbackMessage : message)
+        }
+        let hasValidData = json.data.exists && !json.data.isNull
+        if !hasValidData, !message.isEmpty, !message.contains("成功") {
+            throw APIError.message(message)
+        }
+        if !hasValidData, json.status.exists, json.status.int == 0, !message.contains("成功") {
+            throw APIError.message(message.isEmpty ? fallbackMessage : message)
+        }
     }
 
     public static func followUser(uid: String, follow: Bool) async throws {

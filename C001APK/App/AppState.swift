@@ -66,6 +66,7 @@ public final class AppState {
     public var followDoubleTapTrigger: Int = 0
     public var swipeDoubleTapTrigger: Int = 0
     public var feedRefreshTrigger: Int = 0
+    public var deletedFeedIDs: Set<String> = []
     public var pageTabSelections: [String: String] = [:] {
         didSet {
             if pageTabSelections.count > 120 {
@@ -154,6 +155,13 @@ public final class AppState {
         cachedFeedDetails.removeValue(forKey: id)
         cachedFeedOrder.removeAll { $0 == id }
         verifiedDetailIDs.remove(id)
+    }
+
+    public func markFeedDeleted(id: String) {
+        guard !id.isEmpty else { return }
+        deletedFeedIDs.insert(id)
+        invalidateFeedDetailCache(id: id)
+        feedRefreshTrigger += 1
     }
 
     public func cachedUserProfile(uid: String) -> UserProfile? {

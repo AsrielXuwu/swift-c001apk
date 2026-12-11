@@ -2633,16 +2633,18 @@ public struct CollectionDetailView: View {
                                             ForEach(Array(tabRows.enumerated()), id: \.element.id) { idx, row in
                                                 Group {
                                                     if case let .feed(feed) = row {
-                                                        let alsoInLocal = localMap[feed.id] != nil || appState.historyAndFav.isLocallyFavorited(id: feed.id)
-                                                        FeedRowView(
-                                                            feed: feed,
-                                                            originBadgeIsCloud: true,
-                                                            showBothOriginBadges: alsoInLocal,
-                                                            contextDeleteTitle: alsoInLocal ? "取消本机收藏" : nil,
-                                                            onContextDelete: alsoInLocal ? {
-                                                                appState.historyAndFav.removeFavorite(id: feed.id)
-                                                            } : nil
-                                                        )
+                                                        if !appState.deletedFeedIDs.contains(feed.id) {
+                                                            let alsoInLocal = localMap[feed.id] != nil || appState.historyAndFav.isLocallyFavorited(id: feed.id)
+                                                            FeedRowView(
+                                                                feed: feed,
+                                                                originBadgeIsCloud: true,
+                                                                showBothOriginBadges: alsoInLocal,
+                                                                contextDeleteTitle: alsoInLocal ? "取消本机收藏" : nil,
+                                                                onContextDelete: alsoInLocal ? {
+                                                                    appState.historyAndFav.removeFavorite(id: feed.id)
+                                                                } : nil
+                                                            )
+                                                        }
                                                     } else {
                                                         HomeRowRenderer(row: row)
                                                     }

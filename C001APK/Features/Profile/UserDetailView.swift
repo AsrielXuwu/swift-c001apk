@@ -927,7 +927,7 @@ public struct UserDetailView: View {
                     IconLinksScrollView(links: card.links)
                 }
 
-                ForEach(card.feeds) { feed in
+                ForEach(card.feeds.filter { !appState.deletedFeedIDs.contains($0.id) }) { feed in
                     FeedRowView(feed: feed)
                 }
             }
