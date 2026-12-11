@@ -1209,19 +1209,10 @@ public struct FeedDetailView: View {
                     RichTextView(
                         html: reply.message,
                         fontSize: 15 * appState.settings.fontScale,
-                        showEmoji: appState.settings.showEmoji,
-                        isSelectableText: false,
-                        onLinkTap: { link in
-                            appState.openRawLink(link)
-                        },
-                        onCardTap: {
-                            if appState.accounts.isLoggedIn {
-                                appState.composeMode = .replyToComment(targetID: reply.id, replyToName: reply.username)
-                            } else {
-                                appState.showLoginSheet = true
-                            }
-                        }
-                    )
+                        showEmoji: appState.settings.showEmoji
+                    ) { link in
+                        appState.openRawLink(link)
+                    }
 
                     if !reply.mediaItems.isEmpty {
                         MediaGridView(items: reply.mediaItems)
