@@ -320,7 +320,7 @@ public final class WheelHostView: UIView {
     private var currentTitles: [String] = []
     private var didInitialAlign = false
     private var lastBoundsSize: CGSize = .zero
-    private var isFocused = false
+    private var isDialFocused = false
 
     let scrollStep: CGFloat = 70
     var committedIndex: Int = 0
@@ -386,7 +386,7 @@ public final class WheelHostView: UIView {
 
     public override func tintColorDidChange() {
         super.tintColorDidChange()
-        centerPointerDot.backgroundColor = tintColor.withAlphaComponent(isFocused ? 1.0 : 0.82)
+        centerPointerDot.backgroundColor = tintColor.withAlphaComponent(isDialFocused ? 1.0 : 0.82)
         layoutCylinder(continuousIndex: currentContinuousIndex)
     }
 
@@ -486,8 +486,8 @@ public final class WheelHostView: UIView {
     }
 
     func setFocused(_ focused: Bool, animated: Bool) {
-        guard isFocused != focused else { return }
-        isFocused = focused
+        guard isDialFocused != focused else { return }
+        isDialFocused = focused
         let targetTransform = focused ? CGAffineTransform(scaleX: 1.15, y: 1.15) : .identity
         let apply = {
             self.stageView.transform = targetTransform
