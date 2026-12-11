@@ -445,7 +445,7 @@ public struct ReplyThreadSheet: View {
             } label: {
                 Label("复制评论", systemImage: "doc.on.doc")
             }
-            if !reply.uid.isEmpty && !appState.accounts.activeUID.isEmpty && reply.uid == appState.accounts.activeUID {
+            if !reply.uid.isEmpty && reply.uid == appState.accounts.activeUID {
                 Button(role: .destructive) {
                     Task { await deleteReply(reply, isRoot: isRoot) }
                 } label: {

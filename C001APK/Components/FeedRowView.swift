@@ -278,7 +278,7 @@ public struct FeedRowView: View {
                     Label("复制正文", systemImage: "doc.on.doc")
                 }
 
-                if !feed.uid.isEmpty && !appState.accounts.activeUID.isEmpty && feed.uid == appState.accounts.activeUID {
+                if !feed.uid.isEmpty && feed.uid == appState.accounts.activeUID {
                     Divider()
                     Button(role: .destructive) {
                         showDeleteConfirmation = true
