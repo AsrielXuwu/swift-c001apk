@@ -205,7 +205,7 @@ public struct TopicDetailView: View {
                     }
                 }
             }
-            .bottomRightCategoryWheel(
+            .bottomCategoryWheel(
                 items: activeTabs,
                 selection: selectedTabItem,
                 titleProvider: \.title,
@@ -524,7 +524,7 @@ public struct TopicDetailView: View {
                         }
                     }
                 }
-                .padding(.bottom, 16)
+                .padding(.bottom, activeTabs.count > 1 ? 78 : 16)
             }
             .background {
                 ActiveContentScrollViewBinder(isActive: isCurrentTab)
@@ -963,7 +963,7 @@ public struct ProductDetailView: View {
                     }
                 }
             }
-            .bottomRightCategoryWheel(
+            .bottomCategoryWheel(
                 items: activeChips,
                 selection: selectedChip,
                 titleProvider: \.title,
@@ -1158,7 +1158,7 @@ public struct ProductDetailView: View {
                         }
                     }
                 }
-                .padding(.bottom, 16)
+                .padding(.bottom, activeChips.count > 1 ? 78 : 16)
             }
             .background {
                 ActiveContentScrollViewBinder(isActive: isCurrentTab)
@@ -2638,7 +2638,7 @@ public struct CollectionDetailView: View {
                                             }
                                         }
                                     }
-                                    .padding(.bottom, 16)
+                                    .padding(.bottom, colTabs.count > 1 ? 78 : 16)
                                 }
                                 .background {
                                     ActiveContentScrollViewBinder(isActive: tab.id == selectedTabID)
@@ -2761,7 +2761,7 @@ public struct CollectionDetailView: View {
                     EmptyView()
                 }
             }
-            .bottomRightCategoryWheel(
+            .bottomCategoryWheel(
                 items: activeTabs,
                 selection: selectedTabItem,
                 titleProvider: \.title,

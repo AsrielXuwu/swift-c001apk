@@ -1,3 +1,5 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import Observation
 import SwiftUI
 import UIKit
@@ -88,28 +90,15 @@ public struct FloatingTabStrip<Item: Identifiable & Hashable>: View where Item.I
     }
 }
 
-/// Bottom-right Pomodoro-style vertical tick wheel category switcher.
-/// Renders bare floating typography and ruler ticks with top/bottom blur fade,
-/// supporting tap switching, center tap scroll-to-top, flick scrolling, and long-press focused scrubbing.
-public struct FloatingVerticalCategoryWheel<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
+/// Bottom-centered UIKit 120Hz horizontal cylindrical Pomodoro tick-wheel category switcher.
+/// Renders bare floating typography and ruler ticks with left/right blur fade,
+/// supporting tap switching, center tap scroll-to-top, inertial flick scrolling, and long-press focused scrubbing.
+public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepresentable where Item.ID: Hashable {
     public let items: [Item]
     public let selection: Item?
     public let titleProvider: (Item) -> String
     public var onSelect: (Item) -> Void
     public var onReselect: ((Item) -> Void)?
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var wheelPosition: CGFloat = 0
-    @State private var dragStartPosition: CGFloat = 0
-    @State private var isDragging = false
-    @State private var isFocused = false
-    @State private var pressSessionID: UUID?
-    @State private var pressMovedBeyondTap = false
-    @State private var lastDetentIndex = 0
-    @State private var focusHapticTick = 0
-    @State private var detentHapticTick = 0
-    @State private var globalFrame: CGRect = .zero
-    @GestureState private var isPressActive = false
 
     public init(
         items: [Item],
@@ -125,10 +114,6 @@ public struct FloatingVerticalCategoryWheel<Item: Identifiable & Hashable>: View
         self.onReselect = onReselect
     }
 
-    private var maxIndex: Int {
-        max(0, items.count - 1)
-    }
-
     private var selectedIndex: Int {
         guard !items.isEmpty else { return 0 }
         if let selection, let idx = items.firstIndex(where: { $0.id == selection.id }) {
@@ -137,268 +122,645 @@ public struct FloatingVerticalCategoryWheel<Item: Identifiable & Hashable>: View
         return 0
     }
 
-    private var rowPitch: CGFloat {
-        isFocused ? 33 : 28
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
     }
 
-    private var wheelWidth: CGFloat {
-        isFocused ? 94 : 76
+    public func makeUIView(context: Context) -> WheelHostView {
+        let view = WheelHostView()
+        context.coordinator.attach(to: view)
+        syncCoordinator(context.coordinator)
+        let titles = items.map(titleProvider)
+        let ids = items.map(\.id).map { AnyHashable($0) }
+        view.configure(itemIDs: ids, titles: titles, selectedIndex: selectedIndex, animated: false)
+        return view
     }
 
-    private var wheelHeight: CGFloat {
-        isFocused ? 166 : 114
+    public func updateUIView(_ uiView: WheelHostView, context: Context) {
+        syncCoordinator(context.coordinator)
+        let titles = items.map(titleProvider)
+        let ids = items.map(\.id).map { AnyHashable($0) }
+        uiView.configure(itemIDs: ids, titles: titles, selectedIndex: selectedIndex, animated: true)
     }
 
-    private var contrastShadowColor: Color {
-        colorScheme == .dark ? Color.black.opacity(0.75) : Color(.systemBackground).opacity(0.88)
-    }
-
-    private func clampedIndex(_ raw: Int) -> Int {
-        min(maxIndex, max(0, raw))
-    }
-
-    private func rubberBandPosition(_ raw: CGFloat) -> CGFloat {
-        let upper = CGFloat(maxIndex)
-        if raw < 0 {
-            return raw * 0.28
+    private func syncCoordinator(_ coordinator: Coordinator) {
+        coordinator.latestItems = items
+        coordinator.onSelectCallback = onSelect
+        coordinator.onReselectCallback = onReselect
+        coordinator.onSelectIndex = { [weak coordinator] idx in
+            guard let coordinator, coordinator.latestItems.indices.contains(idx) else { return }
+            coordinator.onSelectCallback?(coordinator.latestItems[idx])
         }
-        if raw > upper {
-            return upper + (raw - upper) * 0.28
+        coordinator.onReselectIndex = { [weak coordinator] idx in
+            guard let coordinator, coordinator.latestItems.indices.contains(idx) else { return }
+            coordinator.onReselectCallback?(coordinator.latestItems[idx])
         }
-        return raw
     }
 
-    private var minorTickOffsets: [CGFloat] {
-        guard items.count > 1 else { return [] }
-        let radius = isFocused ? 2.8 : 2.1
-        let minSlot = max(0, Int(floor((Double(wheelPosition) - radius) * 4.0)))
-        let maxSlot = min(maxIndex * 4, Int(ceil((Double(wheelPosition) + radius) * 4.0)))
-        guard minSlot <= maxSlot else { return [] }
-        var result: [CGFloat] = []
-        result.reserveCapacity(maxSlot - minSlot + 1)
-        for q in minSlot...maxSlot where q % 4 != 0 {
-            result.append(CGFloat(q) * 0.25)
+    @MainActor
+    public final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+        var latestItems: [Item] = []
+        var onSelectCallback: ((Item) -> Void)?
+        var onReselectCallback: ((Item) -> Void)?
+        var onSelectIndex: ((Int) -> Void)?
+        var onReselectIndex: ((Int) -> Void)?
+
+        weak var hostView: WheelHostView?
+        private let selectionFeedback = UISelectionFeedbackGenerator()
+        private let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
+        private var lastDetentIndex = 0
+        private var isLongPressing = false
+        private var longPressLastX: CGFloat = 0
+
+        func attach(to view: WheelHostView) {
+            hostView = view
+            view.scrollView.delegate = self
+
+            let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+            longPress.minimumPressDuration = 0.18
+            longPress.allowableMovement = 14
+            longPress.cancelsTouchesInView = false
+            longPress.delegate = self
+            view.scrollView.addGestureRecognizer(longPress)
+
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            view.scrollView.addGestureRecognizer(tap)
         }
-        return result
-    }
 
-    public var body: some View {
-        ZStack(alignment: .trailing) {
-            // Minor Pomodoro ruler ticks between category slots
-            ForEach(minorTickOffsets, id: \.self) { stepPos in
-                let dist = stepPos - wheelPosition
-                let absDist = abs(dist)
-                let opacity = max(0.0, 1.0 - Double(absDist) * (isFocused ? 0.34 : 0.44))
-                let tilt = Double(max(-52, min(52, -dist * 17)))
-                let blurRadius = max(0, (absDist - 0.45) * 1.1)
+        public func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard let hostView else { return false }
+            return otherGestureRecognizer === hostView.scrollView.panGestureRecognizer
+                || gestureRecognizer === hostView.scrollView.panGestureRecognizer
+        }
 
-                Capsule(style: .continuous)
-                    .fill(Color.primary.opacity(0.26 * opacity))
-                    .frame(width: isFocused ? 6 : 5, height: 1.2)
-                    .blur(radius: blurRadius)
-                    .rotation3DEffect(.degrees(tilt), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
-                    .offset(y: dist * rowPitch)
-            }
-
-            // Major category rows + major ticks
-            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                let dist = CGFloat(idx) - wheelPosition
-                let absDist = abs(dist)
-                let visibleLimit: CGFloat = isFocused ? 3.2 : 2.4
-                if absDist <= visibleLimit {
-                    let isHighlighted = absDist < 0.45
-                    let rowOpacity = isHighlighted
-                        ? 1.0
-                        : max(0.0, 1.0 - Double(absDist) * (isFocused ? 0.30 : 0.38))
-                    let rowScale = max(0.76, 1.0 - absDist * 0.085)
-                    let tilt = Double(max(-52, min(52, -dist * 17)))
-                    let blurRadius = max(0, (absDist - 0.35) * 1.2)
-
-                    HStack(spacing: 6) {
-                        Spacer(minLength: 0)
-                        Text(titleProvider(item))
-                            .font(.system(
-                                size: isHighlighted ? (isFocused ? 13.5 : 12.5) : 11,
-                                weight: isHighlighted ? .semibold : .medium,
-                                design: .rounded
-                            ))
-                            .foregroundStyle(
-                                isHighlighted
-                                    ? AnyShapeStyle(Color.accentColor)
-                                    : AnyShapeStyle(Color.primary.opacity(0.80))
-                            )
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.80)
-
-                        Capsule(style: .continuous)
-                            .fill(isHighlighted ? Color.accentColor : Color.primary.opacity(0.38))
-                            .frame(
-                                width: isHighlighted ? (isFocused ? 16 : 13) : 8,
-                                height: isHighlighted ? 2.5 : 1.5
-                            )
+        @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard let hostView else { return }
+            let location = gesture.location(in: hostView)
+            switch gesture.state {
+            case .began:
+                isLongPressing = true
+                longPressLastX = location.x
+                lastDetentIndex = hostView.clampedIndex(Int(round(hostView.currentContinuousIndex)))
+                impactFeedback.prepare()
+                selectionFeedback.prepare()
+                impactFeedback.impactOccurred()
+                hostView.setFocused(true, animated: true)
+            case .changed:
+                let deltaX = location.x - longPressLastX
+                longPressLastX = location.x
+                if !hostView.scrollView.isDragging {
+                    hostView.applyContinuousDragDelta(deltaX)
+                }
+            case .ended, .cancelled, .failed:
+                isLongPressing = false
+                hostView.setFocused(false, animated: true)
+                if !hostView.scrollView.isDragging && !hostView.scrollView.isDecelerating {
+                    let target = hostView.snapToNearestItem(animated: true)
+                    if target != hostView.committedIndex {
+                        hostView.committedIndex = target
+                        onSelectIndex?(target)
                     }
-                    .frame(width: wheelWidth - 4, alignment: .trailing)
-                    .scaleEffect(rowScale, anchor: .trailing)
-                    .opacity(rowOpacity)
-                    .blur(radius: blurRadius)
-                    .rotation3DEffect(.degrees(tilt), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
-                    .offset(y: dist * rowPitch)
+                }
+            default:
+                break
+            }
+        }
+
+        @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, let hostView, !isLongPressing else { return }
+            let tapPoint = gesture.location(in: hostView.stageView)
+            guard let tappedIndex = hostView.nearestVisibleItemIndex(toX: tapPoint.x) else { return }
+            if tappedIndex == hostView.committedIndex {
+                onReselectIndex?(tappedIndex)
+                return
+            }
+            selectionFeedback.prepare()
+            selectionFeedback.selectionChanged()
+            hostView.committedIndex = tappedIndex
+            hostView.scrollToIndex(tappedIndex, animated: true)
+            onSelectIndex?(tappedIndex)
+        }
+
+        public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            selectionFeedback.prepare()
+            lastDetentIndex = hostView?.clampedIndex(Int(round(hostView?.currentContinuousIndex ?? 0))) ?? 0
+        }
+
+        public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard let hostView else { return }
+            let contIdx = hostView.currentContinuousIndex
+            hostView.layoutCylinder(continuousIndex: contIdx)
+
+            if scrollView.isDragging || scrollView.isDecelerating || isLongPressing {
+                let nearest = hostView.clampedIndex(Int(round(contIdx)))
+                if nearest != lastDetentIndex {
+                    lastDetentIndex = nearest
+                    selectionFeedback.selectionChanged()
+                    selectionFeedback.prepare()
                 }
             }
-
-            // Subtle focal indicator dot anchored at vertical center
-            Circle()
-                .fill(Color.accentColor.opacity(isFocused ? 0.95 : 0.72))
-                .frame(width: isFocused ? 4 : 3, height: isFocused ? 4 : 3)
-                .offset(x: 4)
         }
-        .frame(width: wheelWidth, height: wheelHeight, alignment: .trailing)
-        .shadow(color: contrastShadowColor, radius: 3, x: 0, y: 0)
-        .shadow(color: contrastShadowColor, radius: 1.2, x: 0, y: 0)
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .black.opacity(0.55), location: 0.14),
-                    .init(color: .black, location: 0.30),
-                    .init(color: .black, location: 0.70),
-                    .init(color: .black.opacity(0.55), location: 0.86),
-                    .init(color: .clear, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
+
+        public func scrollViewWillEndDragging(
+            _ scrollView: UIScrollView,
+            withVelocity velocity: CGPoint,
+            targetContentOffset: UnsafeMutablePointer<CGPoint>
+        ) {
+            guard let hostView, hostView.itemCount > 0 else { return }
+            let step = hostView.scrollStep
+            let rawIdx = targetContentOffset.pointee.x / step
+            let snapped = hostView.clampedIndex(Int(round(rawIdx)))
+            targetContentOffset.pointee.x = CGFloat(snapped) * step
+        }
+
+        public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            guard !decelerate, !isLongPressing else { return }
+            commitSettledIndex()
+        }
+
+        public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            guard !isLongPressing else { return }
+            commitSettledIndex()
+        }
+
+        private func commitSettledIndex() {
+            guard let hostView else { return }
+            let target = hostView.clampedIndex(Int(round(hostView.currentContinuousIndex)))
+            let targetX = CGFloat(target) * hostView.scrollStep
+            if abs(hostView.scrollView.contentOffset.x - targetX) > 0.5 {
+                hostView.scrollView.setContentOffset(CGPoint(x: targetX, y: 0), animated: true)
+            }
+            if target != hostView.committedIndex {
+                hostView.committedIndex = target
+                onSelectIndex?(target)
+            }
+        }
+    }
+}
+
+@MainActor
+public final class WheelHostView: UIView {
+    private static let blurCIContext = CIContext(options: [.useSoftwareRenderer: false])
+    private static let stepAngle: CGFloat = 24.0 * .pi / 180.0
+    private static let maxVisibleAngle: CGFloat = 78.0 * .pi / 180.0
+
+    let scrollView = UIScrollView()
+    let stageView = UIView()
+    private let maskGradient = CAGradientLayer()
+    private let centerPointerDot = UIView()
+
+    private var itemViews: [WheelItemView] = []
+    private var minorTickViews: [UIView] = []
+    private var currentItemIDs: [AnyHashable] = []
+    private var currentTitles: [String] = []
+    private var didInitialAlign = false
+    private var lastBoundsSize: CGSize = .zero
+    private var isFocused = false
+
+    let scrollStep: CGFloat = 70
+    var committedIndex: Int = 0
+    var itemCount: Int { currentItemIDs.count }
+
+    var currentContinuousIndex: CGFloat {
+        guard scrollStep > 0 else { return 0 }
+        return scrollView.contentOffset.x / scrollStep
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        clipsToBounds = false
+
+        scrollView.backgroundColor = .clear
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.bounces = true
+        scrollView.alwaysBounceHorizontal = true
+        scrollView.isDirectionalLockEnabled = true
+        scrollView.decelerationRate = .fast
+        scrollView.contentInsetAdjustmentBehavior = .never
+        addSubview(scrollView)
+
+        stageView.backgroundColor = .clear
+        stageView.isUserInteractionEnabled = false
+        stageView.clipsToBounds = false
+        stageView.layer.anchorPoint = CGPoint(x: 0.5, y: 1.0)
+        addSubview(stageView)
+
+        maskGradient.startPoint = CGPoint(x: 0, y: 0.5)
+        maskGradient.endPoint = CGPoint(x: 1, y: 0.5)
+        maskGradient.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.withAlphaComponent(0.55).cgColor,
+            UIColor.black.cgColor,
+            UIColor.black.cgColor,
+            UIColor.black.withAlphaComponent(0.55).cgColor,
+            UIColor.clear.cgColor
+        ]
+        maskGradient.locations = [0.0, 0.13, 0.27, 0.73, 0.87, 1.0]
+        stageView.layer.mask = maskGradient
+
+        centerPointerDot.layer.cornerRadius = 2
+        centerPointerDot.backgroundColor = tintColor.withAlphaComponent(0.85)
+        addSubview(centerPointerDot)
+
+        updateContrastShadow()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (selfView: WheelHostView, _) in
+            selfView.updateContrastShadow()
+            for itemView in selfView.itemViews {
+                itemView.invalidateBlurSnapshot()
+            }
+            selfView.layoutCylinder(continuousIndex: selfView.currentContinuousIndex)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func tintColorDidChange() {
+        super.tintColorDidChange()
+        centerPointerDot.backgroundColor = tintColor.withAlphaComponent(isFocused ? 1.0 : 0.82)
+        layoutCylinder(continuousIndex: currentContinuousIndex)
+    }
+
+    private func updateContrastShadow() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let shadowCol = isDark ? UIColor.black : UIColor.systemBackground
+        stageView.layer.shadowColor = shadowCol.cgColor
+        stageView.layer.shadowOpacity = isDark ? 0.78 : 0.90
+        stageView.layer.shadowRadius = 3.5
+        stageView.layer.shadowOffset = .zero
+    }
+
+    func clampedIndex(_ raw: Int) -> Int {
+        guard !currentItemIDs.isEmpty else { return 0 }
+        return max(0, min(currentItemIDs.count - 1, raw))
+    }
+
+    func configure(itemIDs: [AnyHashable], titles: [String], selectedIndex: Int, animated: Bool) {
+        let clampedSel = itemIDs.isEmpty ? 0 : max(0, min(itemIDs.count - 1, selectedIndex))
+        let listChanged = (itemIDs != currentItemIDs || titles != currentTitles)
+        if listChanged {
+            currentItemIDs = itemIDs
+            currentTitles = titles
+            rebuildSubviews()
+            committedIndex = clampedSel
+            scrollView.alwaysBounceHorizontal = itemIDs.count > 1
+            if bounds.width > 1 {
+                updateScrollContentSize()
+                scrollView.setContentOffset(CGPoint(x: CGFloat(clampedSel) * scrollStep, y: 0), animated: false)
+                didInitialAlign = true
+            }
+            layoutCylinder(continuousIndex: CGFloat(clampedSel))
+        } else if committedIndex != clampedSel {
+            committedIndex = clampedSel
+            if !scrollView.isDragging && !scrollView.isDecelerating {
+                scrollToIndex(clampedSel, animated: animated && didInitialAlign)
+            }
+        }
+    }
+
+    private func rebuildSubviews() {
+        for view in itemViews { view.removeFromSuperview() }
+        itemViews.removeAll()
+        for tick in minorTickViews { tick.removeFromSuperview() }
+        minorTickViews.removeAll()
+
+        for title in currentTitles {
+            let itemView = WheelItemView(title: title)
+            stageView.addSubview(itemView)
+            itemViews.append(itemView)
+        }
+
+        // Pre-allocate minor tick pool (4 minor ticks per visible gap across ~7 visible slots)
+        let poolCount = currentTitles.count > 1 ? 36 : 0
+        for _ in 0..<poolCount {
+            let tick = UIView()
+            tick.layer.cornerRadius = 0.6
+            tick.isHidden = true
+            stageView.addSubview(tick)
+            minorTickViews.append(tick)
+        }
+        bringSubviewToFront(centerPointerDot)
+    }
+
+    private func updateScrollContentSize() {
+        let extra = CGFloat(max(0, currentItemIDs.count - 1)) * scrollStep
+        let targetSize = CGSize(width: bounds.width + extra, height: bounds.height)
+        if scrollView.contentSize != targetSize {
+            scrollView.contentSize = targetSize
+        }
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        scrollView.frame = bounds
+
+        // Keep stageView layer anchorPoint at bottom-center without shifting frame
+        let savedTransform = stageView.transform
+        stageView.transform = .identity
+        stageView.frame = bounds
+        maskGradient.frame = stageView.bounds
+        stageView.transform = savedTransform
+
+        centerPointerDot.frame = CGRect(x: bounds.midX - 2, y: bounds.height - 5, width: 4, height: 4)
+
+        let sizeChanged = bounds.size != lastBoundsSize
+        lastBoundsSize = bounds.size
+        if sizeChanged && bounds.width > 1 {
+            updateScrollContentSize()
+            if !didInitialAlign {
+                let targetX = CGFloat(committedIndex) * scrollStep
+                scrollView.contentOffset = CGPoint(x: targetX, y: 0)
+                didInitialAlign = true
+            }
+        }
+        layoutCylinder(continuousIndex: currentContinuousIndex)
+    }
+
+    func setFocused(_ focused: Bool, animated: Bool) {
+        guard isFocused != focused else { return }
+        isFocused = focused
+        let targetTransform = focused ? CGAffineTransform(scaleX: 1.15, y: 1.15) : .identity
+        let apply = {
+            self.stageView.transform = targetTransform
+            self.centerPointerDot.backgroundColor = self.tintColor.withAlphaComponent(focused ? 1.0 : 0.82)
+            self.centerPointerDot.transform = focused ? CGAffineTransform(scaleX: 1.25, y: 1.25) : .identity
+        }
+        if animated {
+            UIView.animate(
+                withDuration: 0.28,
+                delay: 0,
+                usingSpringWithDamping: 0.76,
+                initialSpringVelocity: 0.4,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: apply
             )
-        )
-        .scaleEffect(isFocused ? 1.08 : 1.0, anchor: .bottomTrailing)
-        .contentShape(Rectangle())
-        .onGeometryChange(for: CGRect.self) { geo in
-            geo.frame(in: .global)
-        } action: { _, newFrame in
-            globalFrame = newFrame
+        } else {
+            apply()
         }
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .updating($isPressActive) { _, state, _ in
-                    state = true
-                }
-                .onChanged { value in
-                    if !isDragging {
-                        isDragging = true
-                        pressMovedBeyondTap = false
-                        dragStartPosition = wheelPosition
-                        lastDetentIndex = clampedIndex(Int(round(wheelPosition)))
-                        pressSessionID = UUID()
-                    }
-                    let moved = hypot(value.translation.width, value.translation.height)
-                    if moved >= 6 {
-                        pressMovedBeyondTap = true
-                        if !isFocused {
-                            pressSessionID = nil
-                        }
-                        let rawPos = dragStartPosition - (value.translation.height / rowPitch)
-                        let nextPos = rubberBandPosition(rawPos)
-                        wheelPosition = nextPos
-                        let nearest = clampedIndex(Int(round(nextPos)))
-                        if nearest != lastDetentIndex {
-                            lastDetentIndex = nearest
-                            detentHapticTick &+= 1
-                        }
-                    }
-                }
-                .onEnded { value in
-                    pressSessionID = nil
-                    let moved = hypot(value.translation.width, value.translation.height)
-                    let currentIdx = selectedIndex
-                    let wasFocused = isFocused
-                    isDragging = false
+    }
 
-                    let targetIdx: Int
-                    if moved < 6 {
-                        if wasFocused {
-                            targetIdx = currentIdx
-                        } else {
-                            let tapOffsetY = value.location.y - globalFrame.midY
-                            let delta = Int((tapOffsetY / rowPitch).rounded())
-                            targetIdx = clampedIndex(currentIdx + delta)
-                            if targetIdx == currentIdx {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                                    isFocused = false
-                                    wheelPosition = CGFloat(targetIdx)
-                                }
-                                if items.indices.contains(targetIdx) {
-                                    onReselect?(items[targetIdx])
-                                }
-                                return
-                            }
-                            detentHapticTick &+= 1
-                        }
-                    } else {
-                        let velocityLead = max(-rowPitch * 2.5, min(rowPitch * 2.5, value.predictedEndTranslation.height - value.translation.height))
-                        let projectedPos = wheelPosition - (velocityLead * 0.45) / rowPitch
-                        targetIdx = clampedIndex(Int(projectedPos.rounded()))
-                    }
+    func applyContinuousDragDelta(_ deltaX: CGFloat) {
+        guard itemCount > 1 else { return }
+        let maxX = CGFloat(max(0, itemCount - 1)) * scrollStep
+        let currentX = scrollView.contentOffset.x
+        let effectiveDelta: CGFloat
+        if (currentX < 0 && deltaX > 0) || (currentX > maxX && deltaX < 0) {
+            effectiveDelta = deltaX * 0.28
+        } else {
+            effectiveDelta = deltaX
+        }
+        scrollView.contentOffset.x = currentX - effectiveDelta
+    }
 
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                        isFocused = false
-                        wheelPosition = CGFloat(targetIdx)
-                    }
-                    lastDetentIndex = targetIdx
-                    if targetIdx != currentIdx, items.indices.contains(targetIdx) {
-                        onSelect(items[targetIdx])
-                    }
-                }
-        )
-        .task(id: pressSessionID) {
-            guard pressSessionID != nil else { return }
-            try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled, isPressActive, isDragging, !pressMovedBeyondTap else { return }
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                isFocused = true
-            }
-            focusHapticTick &+= 1
+    func snapToNearestItem(animated: Bool) -> Int {
+        let target = clampedIndex(Int(round(currentContinuousIndex)))
+        scrollToIndex(target, animated: animated)
+        return target
+    }
+
+    func scrollToIndex(_ index: Int, animated: Bool) {
+        let clamped = clampedIndex(index)
+        let targetX = CGFloat(clamped) * scrollStep
+        guard bounds.width > 1 else {
+            committedIndex = clamped
+            return
         }
-        .onChange(of: isPressActive) { _, active in
-            if !active && isDragging {
-                pressSessionID = nil
-                isDragging = false
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                    isFocused = false
-                    wheelPosition = CGFloat(selectedIndex)
-                }
-            }
+        if abs(scrollView.contentOffset.x - targetX) > 0.5 {
+            scrollView.setContentOffset(CGPoint(x: targetX, y: 0), animated: animated)
+        } else {
+            layoutCylinder(continuousIndex: CGFloat(clamped))
         }
-        .onAppear {
-            let idx = selectedIndex
-            wheelPosition = CGFloat(idx)
-            lastDetentIndex = idx
-        }
-        .onChange(of: selection?.id) { _, _ in
-            guard !isDragging else { return }
-            let idx = selectedIndex
-            lastDetentIndex = idx
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                wheelPosition = CGFloat(idx)
+    }
+
+    func nearestVisibleItemIndex(toX tapX: CGFloat) -> Int? {
+        var bestIdx: Int?
+        var bestDist: CGFloat = 56
+        for (idx, view) in itemViews.enumerated() where !view.isHidden {
+            let d = abs(view.center.x - tapX)
+            if d < bestDist {
+                bestDist = d
+                bestIdx = idx
             }
         }
-        .onChange(of: items.map(\.id)) { _, _ in
-            guard !isDragging else { return }
-            let idx = selectedIndex
-            lastDetentIndex = idx
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                wheelPosition = CGFloat(idx)
+        return bestIdx
+    }
+
+    func layoutCylinder(continuousIndex: CGFloat) {
+        let width = bounds.width
+        let height = bounds.height
+        guard width > 1, height > 1 else { return }
+
+        let radius = max(136, width * 0.52)
+        let midX = width * 0.5
+        let labelY: CGFloat = height * 0.38
+        let tickY: CGFloat = height - 14.5
+
+        for (idx, itemView) in itemViews.enumerated() {
+            let dist = CGFloat(idx) - continuousIndex
+            let theta = dist * Self.stepAngle
+            let absTheta = abs(theta)
+            guard absTheta <= Self.maxVisibleAngle else {
+                itemView.isHidden = true
+                continue
+            }
+            itemView.isHidden = false
+
+            let projectedX = midX + radius * sin(theta)
+            let depthCos = cos(theta)
+            let scale = 0.70 + 0.30 * depthCos
+            var t = CATransform3DIdentity
+            t.m34 = -1.0 / 260.0
+            t = CATransform3DRotate(t, theta, 0, 1, 0)
+            t = CATransform3DScale(t, scale, scale, 1)
+
+            itemView.applyCylinderState(
+                center: CGPoint(x: projectedX, y: labelY),
+                tickOffsetY: tickY - labelY,
+                transform3D: t,
+                absDistance: abs(dist),
+                accentColor: tintColor,
+                blurCIContext: Self.blurCIContext
+            )
+        }
+
+        guard !minorTickViews.isEmpty, itemCount > 1 else { return }
+        let halfSlots = Self.maxVisibleAngle / Self.stepAngle
+        let minStep = max(0, Int(floor((continuousIndex - halfSlots) * 5.0)))
+        let maxStep = min((itemCount - 1) * 5, Int(ceil((continuousIndex + halfSlots) * 5.0)))
+        var tickCursor = 0
+
+        if minStep <= maxStep {
+            for q in minStep...maxStep where q % 5 != 0 {
+                guard tickCursor < minorTickViews.count else { break }
+                let stepPos = CGFloat(q) * 0.2
+                let dist = stepPos - continuousIndex
+                let theta = dist * Self.stepAngle
+                let absTheta = abs(theta)
+                guard absTheta <= Self.maxVisibleAngle else { continue }
+
+                let tickView = minorTickViews[tickCursor]
+                tickCursor += 1
+                tickView.isHidden = false
+
+                let projectedX = midX + radius * sin(theta)
+                let depthCos = cos(theta)
+                let scale = 0.70 + 0.30 * depthCos
+                let edgeAlpha = max(0.0, 1.0 - abs(dist) * 0.34)
+                tickView.bounds = CGRect(x: 0, y: 0, width: 1.2, height: 5)
+                tickView.center = CGPoint(x: projectedX, y: tickY)
+                var t = CATransform3DIdentity
+                t.m34 = -1.0 / 260.0
+                t = CATransform3DRotate(t, theta, 0, 1, 0)
+                t = CATransform3DScale(t, scale, scale, 1)
+                tickView.layer.transform = t
+                tickView.backgroundColor = UIColor.secondaryLabel.withAlphaComponent(0.38 * edgeAlpha)
             }
         }
-        .sensoryFeedback(.selection, trigger: detentHapticTick)
-        .sensoryFeedback(.impact(weight: .medium), trigger: focusHapticTick)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("分类切换滚轮")
-        .accessibilityValue(items.indices.contains(selectedIndex) ? titleProvider(items[selectedIndex]) : "")
+        while tickCursor < minorTickViews.count {
+            minorTickViews[tickCursor].isHidden = true
+            tickCursor += 1
+        }
+    }
+
+    @MainActor
+    private final class WheelItemView: UIView {
+        private let sharpLabel = UILabel()
+        private let blurredView = UIImageView()
+        private let majorTick = UIView()
+        private var currentTitle: String
+        private var blurDirty = true
+        private var lastHighlighted = false
+
+        init(title: String) {
+            self.currentTitle = title
+            super.init(frame: .zero)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+
+            sharpLabel.text = title
+            sharpLabel.font = UIFont.systemFont(ofSize: 16, weight: .medium)
+            sharpLabel.textAlignment = .center
+            sharpLabel.lineBreakMode = .byTruncatingTail
+            addSubview(sharpLabel)
+
+            blurredView.contentMode = .center
+            blurredView.alpha = 0
+            addSubview(blurredView)
+
+            majorTick.layer.cornerRadius = 1.25
+            addSubview(majorTick)
+
+            layoutLabelBounds()
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        private func layoutLabelBounds() {
+            let maxSize = sharpLabel.sizeThatFits(CGSize(width: 112, height: 28))
+            let clampedW = min(112, ceil(maxSize.width) + 6)
+            let clampedH = ceil(maxSize.height) + 2
+            bounds = CGRect(x: 0, y: 0, width: clampedW, height: clampedH)
+            sharpLabel.frame = bounds
+            blurDirty = true
+        }
+
+        func invalidateBlurSnapshot() {
+            blurDirty = true
+        }
+
+        private func ensureBlurSnapshotIfNeeded(ciContext: CIContext) {
+            guard blurDirty, bounds.width > 1, bounds.height > 1 else { return }
+            blurDirty = false
+
+            let pad: CGFloat = 8
+            let paddedSize = CGSize(width: bounds.width + pad * 2, height: bounds.height + pad * 2)
+            let snapshotLabel = UILabel(frame: CGRect(x: pad, y: pad, width: bounds.width, height: bounds.height))
+            snapshotLabel.text = currentTitle
+            snapshotLabel.font = UIFont.systemFont(ofSize: 16, weight: .medium)
+            snapshotLabel.textColor = UIColor.label.withAlphaComponent(0.84)
+            snapshotLabel.textAlignment = .center
+            snapshotLabel.lineBreakMode = .byTruncatingTail
+
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2.0
+            let renderer = UIGraphicsImageRenderer(size: paddedSize, format: format)
+            let sharpImg = renderer.image { ctx in
+                snapshotLabel.layer.render(in: ctx.cgContext)
+            }
+
+            guard let ciInput = CIImage(image: sharpImg) else {
+                blurredView.image = sharpImg
+                blurredView.frame = CGRect(x: -pad, y: -pad, width: paddedSize.width, height: paddedSize.height)
+                return
+            }
+            let blurFilter = CIFilter.gaussianBlur()
+            blurFilter.inputImage = ciInput
+            blurFilter.radius = 2.0 * Float(format.scale)
+            if let output = blurFilter.outputImage?.cropped(to: ciInput.extent),
+               let cgBlurred = ciContext.createCGImage(output, from: ciInput.extent) {
+                blurredView.image = UIImage(cgImage: cgBlurred, scale: format.scale, orientation: .up)
+            } else {
+                blurredView.image = sharpImg
+            }
+            blurredView.frame = CGRect(x: -pad, y: -pad, width: paddedSize.width, height: paddedSize.height)
+        }
+
+        func applyCylinderState(
+            center: CGPoint,
+            tickOffsetY: CGFloat,
+            transform3D: CATransform3D,
+            absDistance: CGFloat,
+            accentColor: UIColor,
+            blurCIContext: CIContext
+        ) {
+            self.center = center
+            self.layer.transform = transform3D
+
+            let isHighlighted = absDistance < 0.42
+            if isHighlighted != lastHighlighted {
+                lastHighlighted = isHighlighted
+                sharpLabel.font = UIFont.systemFont(ofSize: 16, weight: isHighlighted ? .semibold : .medium)
+            }
+            sharpLabel.textColor = isHighlighted ? accentColor : UIColor.label.withAlphaComponent(0.84)
+
+            let edgeAlpha = isHighlighted ? 1.0 : max(0.08, 1.0 - absDistance * 0.25)
+            if absDistance >= 0.42 {
+                ensureBlurSnapshotIfNeeded(ciContext: blurCIContext)
+                let blurMix = min(1.0, (absDistance - 0.42) / 1.35)
+                sharpLabel.alpha = (1.0 - blurMix * 0.88) * edgeAlpha
+                blurredView.alpha = blurMix * 0.92 * edgeAlpha
+            } else {
+                sharpLabel.alpha = edgeAlpha
+                blurredView.alpha = 0
+            }
+
+            let tickW: CGFloat = isHighlighted ? 2.5 : 1.5
+            let tickH: CGFloat = isHighlighted ? 11.0 : 7.0
+            majorTick.bounds = CGRect(x: 0, y: 0, width: tickW, height: tickH)
+            majorTick.center = CGPoint(x: bounds.midX, y: bounds.midY + tickOffsetY)
+            majorTick.backgroundColor = isHighlighted
+                ? accentColor
+                : UIColor.secondaryLabel.withAlphaComponent(0.55 * edgeAlpha)
+        }
     }
 }
 
 public extension View {
-    /// Attaches a bottom-right vertical category wheel overlay with smooth cloud insertion/removal animations.
-    func bottomRightCategoryWheel<Item: Identifiable & Hashable>(
+    /// Attaches a bottom-centered 120Hz cylindrical category wheel above the tab bar
+    /// with smooth cloud insertion/removal transitions.
+    func bottomCategoryWheel<Item: Identifiable & Hashable>(
         isVisible: Bool = true,
         items: [Item],
         selection: Item?,
@@ -408,22 +770,24 @@ public extension View {
     ) -> some View where Item.ID: Hashable {
         let shouldShow = isVisible && items.count > 1
         return self
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: .bottom) {
                 Group {
                     if shouldShow {
-                        FloatingVerticalCategoryWheel(
+                        FloatingCategoryWheel(
                             items: items,
                             selection: selection,
                             titleProvider: titleProvider,
                             onSelect: onSelect,
                             onReselect: onReselect
                         )
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 12)
+                        .frame(maxWidth: 460)
+                        .frame(height: 58)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
                         .transition(
                             .opacity
-                                .combined(with: .scale(scale: 0.82, anchor: .bottomTrailing))
-                                .combined(with: .offset(y: 10))
+                                .combined(with: .scale(scale: 0.88, anchor: .bottom))
+                                .combined(with: .offset(y: 12))
                         )
                     }
                 }
