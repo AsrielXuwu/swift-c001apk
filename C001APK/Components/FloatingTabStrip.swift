@@ -1719,65 +1719,87 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
         let _ = badgeRevision
         let maxAllowedWidth = effectiveMaxWidth
         let resolvedWidth = measuredContentWidth > 0 ? min(max(measuredContentWidth, 64), maxAllowedWidth) : maxAllowedWidth
-        let stripContent = ToolbarCategoryStripContent(
-            items: items,
-            selection: selection,
-            titleProvider: titleProvider,
-            badgeProvider: badgeProvider,
-            badgeRevision: badgeRevision,
-            resolvedWidth: resolvedWidth,
-            measuredContentWidth: $measuredContentWidth,
-            onSelect: onSelect,
-            onReselect: onReselect
-        )
 
         ToolbarCategoryStripMenuHost(
             preferredWidth: resolvedWidth,
             items: items,
-            selection: selection,
+            selectionID: selection?.id,
             titleProvider: titleProvider,
             badgeProvider: badgeProvider,
             badgeRevision: badgeRevision,
             onSelect: onSelect,
             onReselect: onReselect,
-            content: stripContent
+            onMeasureWidth: { newWidth in
+                if abs(newWidth - measuredContentWidth) > 0.5 {
+                    measuredContentWidth = newWidth
+                }
+            }
         )
         .frame(width: resolvedWidth, height: 38)
     }
 }
 
-private struct ToolbarCategoryStripContent<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
-    let items: [Item]
-    let selection: Item?
-    let titleProvider: (Item) -> String
-    let badgeProvider: ((Item) -> Int)?
-    let badgeRevision: Int
-    let resolvedWidth: CGFloat
-    @Binding var measuredContentWidth: CGFloat
-    let onSelect: (Item) -> Void
-    let onReselect: ((Item) -> Void)?
+@MainActor
+@Observable
+private final class ToolbarCategoryStripRenderModel<Item: Identifiable & Hashable> where Item.ID: Hashable {
+    var items: [Item]
+    var selectionID: Item.ID?
+    var badgeRevision: Int
+    var resolvedWidth: CGFloat
 
+    @ObservationIgnored var titleProvider: (Item) -> String
+    @ObservationIgnored var badgeProvider: ((Item) -> Int)?
+    @ObservationIgnored var onSelect: (Item) -> Void
+    @ObservationIgnored var onReselect: ((Item) -> Void)?
+    @ObservationIgnored var onMeasureWidth: (CGFloat) -> Void
+
+    init(
+        items: [Item],
+        selectionID: Item.ID?,
+        badgeRevision: Int,
+        resolvedWidth: CGFloat,
+        titleProvider: @escaping (Item) -> String,
+        badgeProvider: ((Item) -> Int)?,
+        onSelect: @escaping (Item) -> Void,
+        onReselect: ((Item) -> Void)?,
+        onMeasureWidth: @escaping (CGFloat) -> Void
+    ) {
+        self.items = items
+        self.selectionID = selectionID
+        self.badgeRevision = badgeRevision
+        self.resolvedWidth = resolvedWidth
+        self.titleProvider = titleProvider
+        self.badgeProvider = badgeProvider
+        self.onSelect = onSelect
+        self.onReselect = onReselect
+        self.onMeasureWidth = onMeasureWidth
+    }
+}
+
+private struct ToolbarCategoryStripContent<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
+    let model: ToolbarCategoryStripRenderModel<Item>
     @Namespace private var pillNamespace
 
     var body: some View {
-        let _ = badgeRevision
+        let _ = model.badgeRevision
+        let currentSelectionID = model.selectionID
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
-                    ForEach(items) { item in
-                        let isSelected = (selection?.id == item.id)
-                        let unreadCount = badgeProvider?(item) ?? 0
+                    ForEach(model.items) { item in
+                        let isSelected = (currentSelectionID == item.id)
+                        let unreadCount = model.badgeProvider?(item) ?? 0
                         Button {
                             if isSelected {
-                                onReselect?(item)
+                                model.onReselect?(item)
                             } else {
                                 withAnimation(.snappy(duration: 0.24)) {
-                                    onSelect(item)
+                                    model.onSelect(item)
                                 }
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Text(titleProvider(item))
+                                Text(model.titleProvider(item))
                                     .font(.callout.weight(isSelected ? .semibold : .medium))
                                     .foregroundStyle(isSelected ? Color(uiColor: .label) : Color(uiColor: .secondaryLabel))
                                     .lineLimit(1)
@@ -1807,23 +1829,21 @@ private struct ToolbarCategoryStripContent<Item: Identifiable & Hashable>: View 
                         .id(item.id)
                     }
                 }
-                .animation(.snappy(duration: 0.24), value: selection?.id)
+                .animation(.snappy(duration: 0.24), value: currentSelectionID)
                 .onGeometryChange(for: CGFloat.self) { geo in
                     geo.size.width
                 } action: { _, newWidth in
-                    if abs(newWidth - measuredContentWidth) > 0.5 {
-                        measuredContentWidth = newWidth
-                    }
+                    model.onMeasureWidth(newWidth)
                 }
             }
-            .frame(width: resolvedWidth, height: 38)
+            .frame(width: model.resolvedWidth, height: 38)
             .clipShape(Capsule())
             .onAppear {
-                if let id = selection?.id {
+                if let id = currentSelectionID {
                     proxy.scrollTo(id, anchor: .center)
                 }
             }
-            .onChange(of: selection?.id) { _, newID in
+            .onChange(of: model.selectionID) { _, newID in
                 guard let newID else { return }
                 withAnimation(.snappy(duration: 0.24)) {
                     proxy.scrollTo(newID, anchor: .center)
@@ -1833,44 +1853,89 @@ private struct ToolbarCategoryStripContent<Item: Identifiable & Hashable>: View 
     }
 }
 
-private struct ToolbarCategoryStripMenuHost<Item: Identifiable & Hashable, Content: View>: UIViewRepresentable where Item.ID: Hashable {
+private struct ToolbarCategoryStripMenuHost<Item: Identifiable & Hashable>: UIViewRepresentable where Item.ID: Hashable {
     let preferredWidth: CGFloat
     let items: [Item]
-    let selection: Item?
+    let selectionID: Item.ID?
     let titleProvider: (Item) -> String
     let badgeProvider: ((Item) -> Int)?
     let badgeRevision: Int
     let onSelect: (Item) -> Void
     let onReselect: ((Item) -> Void)?
-    let content: Content
+    let onMeasureWidth: (CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(
+            renderModel: ToolbarCategoryStripRenderModel(
+                items: items,
+                selectionID: selectionID,
+                badgeRevision: badgeRevision,
+                resolvedWidth: preferredWidth,
+                titleProvider: titleProvider,
+                badgeProvider: badgeProvider,
+                onSelect: onSelect,
+                onReselect: onReselect,
+                onMeasureWidth: onMeasureWidth
+            )
+        )
     }
 
-    func makeUIView(context: Context) -> ToolbarCategoryMenuButton<Content> {
-        let button = ToolbarCategoryMenuButton(rootView: content, initialWidth: preferredWidth)
-        sync(button: button, coordinator: context.coordinator)
+    func makeUIView(context: Context) -> ToolbarCategoryMenuButton<ToolbarCategoryStripContent<Item>> {
+        let rootView = ToolbarCategoryStripContent(model: context.coordinator.renderModel)
+        let button = ToolbarCategoryMenuButton(rootView: rootView, initialWidth: preferredWidth)
+        sync(button: button, coordinator: context.coordinator, transaction: Transaction(animation: nil))
         return button
     }
 
-    func updateUIView(_ uiView: ToolbarCategoryMenuButton<Content>, context: Context) {
+    func updateUIView(_ uiView: ToolbarCategoryMenuButton<ToolbarCategoryStripContent<Item>>, context: Context) {
         uiView.preferredWidth = preferredWidth
-        uiView.hostingController.rootView = content
-        sync(button: uiView, coordinator: context.coordinator)
+        sync(button: uiView, coordinator: context.coordinator, transaction: context.transaction)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ToolbarCategoryMenuButton<Content>, context: Context) -> CGSize? {
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: ToolbarCategoryMenuButton<ToolbarCategoryStripContent<Item>>,
+        context: Context
+    ) -> CGSize? {
         CGSize(width: proposal.width ?? uiView.preferredWidth, height: 38)
     }
 
-    private func sync(button: ToolbarCategoryMenuButton<Content>, coordinator: Coordinator) {
-        coordinator.latestItems = items
-        coordinator.latestSelectionID = selection?.id
-        coordinator.titleProvider = titleProvider
-        coordinator.badgeProvider = badgeProvider
-        coordinator.onSelect = onSelect
-        coordinator.onReselect = onReselect
+    private func sync(
+        button: ToolbarCategoryMenuButton<ToolbarCategoryStripContent<Item>>,
+        coordinator: Coordinator,
+        transaction: Transaction
+    ) {
+        let model = coordinator.renderModel
+        model.titleProvider = titleProvider
+        model.badgeProvider = badgeProvider
+        model.onSelect = onSelect
+        model.onReselect = onReselect
+        model.onMeasureWidth = onMeasureWidth
+
+        if model.items != items {
+            model.items = items
+        }
+        if model.badgeRevision != badgeRevision {
+            model.badgeRevision = badgeRevision
+        }
+        if abs(model.resolvedWidth - preferredWidth) > 0.5 {
+            model.resolvedWidth = preferredWidth
+        }
+
+        if model.selectionID != selectionID {
+            if transaction.disablesAnimations {
+                var tx = Transaction(animation: nil)
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    model.selectionID = selectionID
+                }
+            } else {
+                let anim = transaction.animation ?? .snappy(duration: 0.24)
+                withAnimation(anim) {
+                    model.selectionID = selectionID
+                }
+            }
+        }
 
         let hasMenu = items.count > 1
         button.isContextMenuInteractionEnabled = hasMenu
@@ -1891,30 +1956,30 @@ private struct ToolbarCategoryStripMenuHost<Item: Identifiable & Hashable, Conte
         }
     }
 
-    static func dismantleUIView(_ uiView: ToolbarCategoryMenuButton<Content>, coordinator: Coordinator) {
-        coordinator.onSelect = nil
-        coordinator.onReselect = nil
-        coordinator.titleProvider = nil
-        coordinator.badgeProvider = nil
-        coordinator.latestItems = []
+    static func dismantleUIView(
+        _ uiView: ToolbarCategoryMenuButton<ToolbarCategoryStripContent<Item>>,
+        coordinator: Coordinator
+    ) {
+        coordinator.renderModel.onReselect = nil
+        coordinator.renderModel.badgeProvider = nil
+        coordinator.renderModel.items = []
         uiView.menu = nil
     }
 
     @MainActor
     final class Coordinator {
-        var latestItems: [Item] = []
-        var latestSelectionID: Item.ID?
-        var titleProvider: ((Item) -> String)?
-        var badgeProvider: ((Item) -> Int)?
-        var onSelect: ((Item) -> Void)?
-        var onReselect: ((Item) -> Void)?
+        let renderModel: ToolbarCategoryStripRenderModel<Item>
+
+        init(renderModel: ToolbarCategoryStripRenderModel<Item>) {
+            self.renderModel = renderModel
+        }
 
         func buildMenuActions() -> [UIAction] {
-            let selectedID = latestSelectionID
-            return latestItems.enumerated().map { idx, item in
-                let title = titleProvider?(item) ?? ""
+            let selectedID = renderModel.selectionID
+            return renderModel.items.enumerated().map { idx, item in
+                let title = renderModel.titleProvider(item)
                 let isSelected = (selectedID == item.id)
-                let unread = badgeProvider?(item) ?? 0
+                let unread = renderModel.badgeProvider?(item) ?? 0
                 let subtitle = unread > 0 ? (unread > 99 ? "99+ 条未读" : "\(unread) 条未读") : nil
                 return UIAction(
                     title: title,
@@ -1929,13 +1994,13 @@ private struct ToolbarCategoryStripMenuHost<Item: Identifiable & Hashable, Conte
         }
 
         func handleSelection(at index: Int) {
-            guard latestItems.indices.contains(index) else { return }
-            let item = latestItems[index]
-            if latestSelectionID == item.id {
-                onReselect?(item)
+            guard renderModel.items.indices.contains(index) else { return }
+            let item = renderModel.items[index]
+            if renderModel.selectionID == item.id {
+                renderModel.onReselect?(item)
             } else {
                 withAnimation(.snappy(duration: 0.24)) {
-                    onSelect?(item)
+                    renderModel.onSelect(item)
                 }
             }
         }
