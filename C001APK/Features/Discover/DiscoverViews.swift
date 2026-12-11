@@ -538,10 +538,10 @@ public struct TopicDetailView: View {
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.y + geo.contentInsets.top
-        } action: { _, newOffset in
-            headerScroll.recordScrollOffset(newOffset, for: tabItem.id)
+        .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
+            VerticalScrollMetrics(geometry: geo)
+        } action: { _, metrics in
+            headerScroll.recordScrollMetrics(metrics, for: tabItem.id)
         }
         .task(id: "\(tabItem.id)-\(isCurrentTab)-\(didResolveTopicMetadata)") {
             guard isCurrentTab,
@@ -1180,10 +1180,10 @@ public struct ProductDetailView: View {
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.y + geo.contentInsets.top
-        } action: { _, newOffset in
-            headerScroll.recordScrollOffset(newOffset, for: chip.id)
+        .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
+            VerticalScrollMetrics(geometry: geo)
+        } action: { _, metrics in
+            headerScroll.recordScrollMetrics(metrics, for: chip.id)
         }
         .task(id: "\(chip.id)-\(isCurrentTab)-\(didResolveProductTabs)") {
             guard isCurrentTab,
@@ -2666,10 +2666,10 @@ public struct CollectionDetailView: View {
                                 }
                             }
                             .scrollEdgeEffectStyle(.soft, for: .top)
-                            .onScrollGeometryChange(for: CGFloat.self) { geo in
-                                geo.contentOffset.y + geo.contentInsets.top
-                            } action: { _, newOffset in
-                                headerScroll.recordScrollOffset(newOffset, for: tab.id)
+                            .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
+                                VerticalScrollMetrics(geometry: geo)
+                            } action: { _, metrics in
+                                headerScroll.recordScrollMetrics(metrics, for: tab.id)
                             }
                             .refreshable {
                                 if isAllTab {

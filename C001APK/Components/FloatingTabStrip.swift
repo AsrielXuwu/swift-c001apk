@@ -606,10 +606,10 @@ private final class WheelDirectionalPanGestureRecognizer: UIPanGestureRecognizer
 @MainActor
 public final class WheelHostView: UIView {
     static func compactWheelHeight(itemCount: Int, maxAvailableHeight: CGFloat = 680) -> CGFloat {
-        guard itemCount > 1 else { return 52 }
-        let visibleCount = min(itemCount, 7)
-        let raw = CGFloat(visibleCount) * 30 + 22
-        let maxSafe = max(142, maxAvailableHeight * 0.42)
+        guard itemCount > 1 else { return 64 }
+        let visibleCount = min(itemCount, 6)
+        let raw = CGFloat(visibleCount) * 38 + 24
+        let maxSafe = max(156, maxAvailableHeight * 0.44)
         return min(raw, maxSafe)
     }
     let scrollView = UIScrollView()
@@ -643,7 +643,7 @@ public final class WheelHostView: UIView {
     private var springDisplayLink: CADisplayLink?
     private var lastSpringTimestamp: CFTimeInterval = 0
 
-    let scrollStep: CGFloat = 30
+    let scrollStep: CGFloat = 38
     var committedIndex: Int = 0
     var itemCount: Int { currentItemIDs.count }
 
@@ -1039,7 +1039,7 @@ public final class WheelHostView: UIView {
 
     func nearestVisibleItemIndex(toY tapY: CGFloat) -> Int? {
         var bestIdx: Int?
-        var bestDist: CGFloat = 24
+        var bestDist: CGFloat = 26
         for (idx, view) in itemViews.enumerated() where !view.isHidden {
             let d = abs(view.center.y - tapY)
             if d < bestDist {
@@ -1104,7 +1104,7 @@ public final class WheelHostView: UIView {
             let compactHighlighted = absDist < 0.42
             let highlightStrength = (compactHighlighted ? (1 - f) : 0) + (isPreviewSelected ? f : 0)
 
-            let restingScale: CGFloat = compactHighlighted ? 0.845 : 0.857
+            let restingScale: CGFloat = compactHighlighted ? 0.892 : 0.933
             let expandedScale: CGFloat = isPreviewSelected ? 1.02 : 1.0
             let scale = restingScale * (1 - f) + expandedScale * f
             itemView.applyWheelState(
@@ -1174,7 +1174,7 @@ public final class WheelHostView: UIView {
             isUserInteractionEnabled = false
 
             label.text = title
-            label.font = UIFont.systemFont(ofSize: 17.5, weight: .medium)
+            label.font = UIFont.systemFont(ofSize: 18.0, weight: .medium)
             label.textAlignment = .right
             label.adjustsFontSizeToFitWidth = true
             label.minimumScaleFactor = 0.80
@@ -1193,8 +1193,8 @@ public final class WheelHostView: UIView {
         private func updateBoundsIfNeeded() {
             guard !didConfigureBounds else { return }
             didConfigureBounds = true
-            let width: CGFloat = 172
-            let height: CGFloat = 34
+            let width: CGFloat = 184
+            let height: CGFloat = 36
             bounds = CGRect(x: 0, y: 0, width: width, height: height)
             label.frame = CGRect(x: 0, y: 0, width: width - 22, height: height)
             layer.anchorPoint = CGPoint(x: 1.0, y: 0.5)
@@ -1222,7 +1222,7 @@ public final class WheelHostView: UIView {
             if isHighlighted != lastBoldState {
                 lastBoldState = isHighlighted
                 label.font = UIFont.systemFont(
-                    ofSize: isHighlighted ? 22.0 : 17.5,
+                    ofSize: isHighlighted ? 23.0 : 18.0,
                     weight: isHighlighted ? .semibold : .medium
                 )
             }
@@ -1336,7 +1336,7 @@ public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.
             onExpandFromEdge: onExpandFromEdge,
             onMinimizeToEdge: onMinimizeToEdge
         )
-        .frame(width: 124, height: compactHeight, alignment: .trailing)
+        .frame(width: 136, height: compactHeight, alignment: .trailing)
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: compactHeight)
         .accessibilityLabel(isEdgeMinimized ? "呼出分类滚轮" : "分类滚轮")
     }
@@ -1906,6 +1906,28 @@ public struct CollapsedNavEntityToolbar: ToolbarContent {
     }
 }
 
+/// Lightweight scroll geometry snapshot used to match bottom category wheel visibility
+/// with the native iOS 26 tab bar auto-minimize behavior.
+public struct VerticalScrollMetrics: Equatable, Sendable {
+    public let offset: CGFloat
+    public let isAtBottom: Bool
+
+    public init(offset: CGFloat, isAtBottom: Bool) {
+        self.offset = offset
+        self.isAtBottom = isAtBottom
+    }
+
+    public init(geometry: ScrollGeometry) {
+        let topOffset = geometry.contentOffset.y + geometry.contentInsets.top
+        let maxScrollable = max(
+            0,
+            geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
+        )
+        self.offset = topOffset
+        self.isAtBottom = maxScrollable > 28 && (maxScrollable - topOffset) <= 28
+    }
+}
+
 /// Coordinates high-frequency vertical scroll offsets for tabbed detail pages with a collapsible header.
 /// Isolates `scrollOffset` inside an `@Observable` object so parent views and feed lists never re-evaluate while dragging.
 @MainActor
@@ -1938,7 +1960,7 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
     private var previousScrollOffsetByTab: [TabKey: CGFloat] = [:]
 
     @ObservationIgnored
-    private var upwardScrollAccumulated: CGFloat = 0
+    private var isAtBottomByTab: [TabKey: Bool] = [:]
 
     @ObservationIgnored
     private var wheelManualExpandFloorOffset: CGFloat?
@@ -2007,9 +2029,15 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
     }
 
     public func recordScrollOffset(_ newOffset: CGFloat, for tab: TabKey) {
+        recordScrollMetrics(VerticalScrollMetrics(offset: newOffset, isAtBottom: false), for: tab)
+    }
+
+    public func recordScrollMetrics(_ metrics: VerticalScrollMetrics, for tab: TabKey) {
+        let newOffset = metrics.offset
         let prevOffset = previousScrollOffsetByTab[tab] ?? newOffset
         previousScrollOffsetByTab[tab] = newOffset
         offsetsByTab[tab] = newOffset
+        isAtBottomByTab[tab] = metrics.isAtBottom
         guard tab == activeTab else { return }
         let collapseLimit = max(headerHeight + 24, 160)
         if newOffset <= collapseLimit || scrollOffset <= collapseLimit {
@@ -2018,7 +2046,7 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
             }
         }
         updateNavCollapsed(for: newOffset, animated: true)
-        updateWheelEdgeMinimized(offset: newOffset, delta: newOffset - prevOffset)
+        updateWheelEdgeMinimized(offset: newOffset, delta: newOffset - prevOffset, isAtBottom: metrics.isAtBottom)
     }
 
     public func switchToTab(_ tab: TabKey) {
@@ -2026,20 +2054,19 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
         guard activeTab != tab else { return }
         activeTab = tab
         let saved = offsetsByTab[tab] ?? 0
+        let savedAtBottom = isAtBottomByTab[tab] ?? false
         previousScrollOffsetByTab[tab] = saved
-        upwardScrollAccumulated = 0
-        wheelManualExpandFloorOffset = nil
+        wheelManualExpandFloorOffset = savedAtBottom && saved > 18 ? saved : nil
         let collapseLimit = max(headerHeight + 24, 160)
         let visualTarget = saved > collapseLimit ? collapseLimit : saved
         withAnimation(.snappy(duration: 0.24)) {
             scrollOffset = visualTarget
             updateNavCollapsed(for: saved, animated: false)
-            isWheelEdgeMinimized = saved > 60
+            isWheelEdgeMinimized = (saved > 60) && !savedAtBottom
         }
     }
 
     public func expandWheel() {
-        upwardScrollAccumulated = 0
         wheelManualExpandFloorOffset = activeTab.flatMap { offsetsByTab[$0] } ?? scrollOffset
         if isWheelEdgeMinimized {
             isWheelEdgeMinimized = false
@@ -2047,17 +2074,15 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
     }
 
     public func minimizeWheel() {
-        upwardScrollAccumulated = 0
         wheelManualExpandFloorOffset = nil
         if !isWheelEdgeMinimized {
             isWheelEdgeMinimized = true
         }
     }
 
-    private func updateWheelEdgeMinimized(offset: CGFloat, delta: CGFloat) {
-        if offset <= 18 {
-            upwardScrollAccumulated = 0
-            wheelManualExpandFloorOffset = nil
+    private func updateWheelEdgeMinimized(offset: CGFloat, delta: CGFloat, isAtBottom: Bool) {
+        if offset <= 18 || isAtBottom {
+            wheelManualExpandFloorOffset = (isAtBottom && offset > 18) ? offset : nil
             if isWheelEdgeMinimized {
                 isWheelEdgeMinimized = false
             }
@@ -2065,8 +2090,8 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
         }
 
         if delta > 0 {
-            upwardScrollAccumulated = 0
-            let canMinimizeFromFloor = wheelManualExpandFloorOffset.map { offset >= $0 + 28 } ?? (offset > 44 && delta > 3)
+            let canMinimizeFromFloor = wheelManualExpandFloorOffset.map { offset >= $0 + 28 }
+                ?? (offset > 44 && delta > 2)
             if canMinimizeFromFloor {
                 wheelManualExpandFloorOffset = nil
                 if !isWheelEdgeMinimized {
@@ -2074,10 +2099,10 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
                 }
             }
         } else if delta < 0 {
-            upwardScrollAccumulated += -delta
-            if isWheelEdgeMinimized && upwardScrollAccumulated >= 26 {
-                wheelManualExpandFloorOffset = offset
-                isWheelEdgeMinimized = false
+            // Do not auto-expand mid-list on upward scroll; only lower any bottom/manual expand floor
+            // while already expanded so reversing downward re-minimizes smoothly.
+            if !isWheelEdgeMinimized, let floor = wheelManualExpandFloorOffset {
+                wheelManualExpandFloorOffset = min(floor, offset)
             }
         }
     }

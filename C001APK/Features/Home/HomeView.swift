@@ -610,15 +610,17 @@ public struct HomeView: View {
             FollowSegmentPageView(
                 viewModel: followViewModel,
                 seg: activeSeg,
-                isActivePage: HomeDisplayTab.builtin(.follow) == activeDisplayTab
-            ) { oldOffset, newOffset in
-                fabState.recordScroll(
-                    pageID: "follow-\(activeSeg.rawValue)",
-                    oldOffset: oldOffset,
-                    newOffset: newOffset,
-                    isActivePage: HomeDisplayTab.builtin(.follow) == activeDisplayTab
-                )
-            }
+                isActivePage: HomeDisplayTab.builtin(.follow) == activeDisplayTab,
+                onScrollMetrics: { oldMetrics, newMetrics in
+                    fabState.recordScroll(
+                        pageID: "follow-\(activeSeg.rawValue)",
+                        oldOffset: oldMetrics.offset,
+                        newOffset: newMetrics.offset,
+                        isAtBottom: newMetrics.isAtBottom,
+                        isActivePage: HomeDisplayTab.builtin(.follow) == activeDisplayTab
+                    )
+                }
+            )
         } else {
             let rows = viewModel.rowsByTab[tab] ?? []
             let isLoading = viewModel.loadingTabs.contains(tab)
@@ -676,13 +678,14 @@ public struct HomeView: View {
                     .allowsHitTesting(false)
                 }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geo in
-                geo.contentOffset.y + geo.contentInsets.top
-            } action: { oldOffset, newOffset in
+            .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
+                VerticalScrollMetrics(geometry: geo)
+            } action: { oldMetrics, newMetrics in
                 fabState.recordScroll(
                     pageID: HomeDisplayTab.builtin(tab).id,
-                    oldOffset: oldOffset,
-                    newOffset: newOffset,
+                    oldOffset: oldMetrics.offset,
+                    newOffset: newMetrics.offset,
+                    isAtBottom: newMetrics.isAtBottom,
                     isActivePage: HomeDisplayTab.builtin(tab) == activeDisplayTab
                 )
             }
@@ -749,13 +752,14 @@ public struct HomeView: View {
                 .allowsHitTesting(false)
             }
         }
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.y + geo.contentInsets.top
-        } action: { oldOffset, newOffset in
+        .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
+            VerticalScrollMetrics(geometry: geo)
+        } action: { oldMetrics, newMetrics in
             fabState.recordScroll(
                 pageID: HomeDisplayTab.server(tab).id,
-                oldOffset: oldOffset,
-                newOffset: newOffset,
+                oldOffset: oldMetrics.offset,
+                newOffset: newMetrics.offset,
+                isAtBottom: newMetrics.isAtBottom,
                 isActivePage: HomeDisplayTab.server(tab) == activeDisplayTab
             )
         }
@@ -1091,12 +1095,19 @@ private final class HomeFabState {
     var isWheelEdgeMinimized = false
     var offsetsByPageID: [String: CGFloat] = [:]
     @ObservationIgnored
-    private var upwardWheelPull: CGFloat = 0
+    private var isAtBottomByPageID: [String: Bool] = [:]
     @ObservationIgnored
     private var manualWheelExpandFloorByPageID: [String: CGFloat] = [:]
 
-    func recordScroll(pageID: String, oldOffset: CGFloat, newOffset: CGFloat, isActivePage: Bool) {
+    func recordScroll(
+        pageID: String,
+        oldOffset: CGFloat,
+        newOffset: CGFloat,
+        isAtBottom: Bool = false,
+        isActivePage: Bool
+    ) {
         offsetsByPageID[pageID] = newOffset
+        isAtBottomByPageID[pageID] = isAtBottom
         guard isActivePage else { return }
         let delta = newOffset - oldOffset
         if newOffset <= 12 {
@@ -1105,43 +1116,42 @@ private final class HomeFabState {
             if !isCollapsed { isCollapsed = true }
         }
 
-        if newOffset <= 18 {
-            upwardWheelPull = 0
-            manualWheelExpandFloorByPageID[pageID] = nil
+        if newOffset <= 18 || isAtBottom {
+            manualWheelExpandFloorByPageID[pageID] = (isAtBottom && newOffset > 18) ? newOffset : nil
             if isWheelEdgeMinimized { isWheelEdgeMinimized = false }
         } else if delta > 0 {
-            upwardWheelPull = 0
             let canMinimizeFromFloor = manualWheelExpandFloorByPageID[pageID].map { newOffset >= $0 + 28 }
-                ?? (newOffset > 44 && delta > 3)
+                ?? (newOffset > 44 && delta > 2)
             if canMinimizeFromFloor {
                 manualWheelExpandFloorByPageID[pageID] = nil
                 if !isWheelEdgeMinimized { isWheelEdgeMinimized = true }
             }
         } else if delta < 0 {
-            upwardWheelPull += -delta
-            if isWheelEdgeMinimized && upwardWheelPull >= 26 {
-                manualWheelExpandFloorByPageID[pageID] = newOffset
-                isWheelEdgeMinimized = false
+            if !isWheelEdgeMinimized, let floor = manualWheelExpandFloorByPageID[pageID] {
+                manualWheelExpandFloorByPageID[pageID] = min(floor, newOffset)
             }
         }
     }
 
     func syncForActivePage(pageID: String) {
-        upwardWheelPull = 0
         let currentOffset = offsetsByPageID[pageID] ?? 0
+        let atBottom = isAtBottomByPageID[pageID] ?? false
         let shouldCollapse = currentOffset > 40
         if isCollapsed != shouldCollapse {
             isCollapsed = shouldCollapse
         }
-        let shouldMinimizeWheel = currentOffset > 60
+        let shouldMinimizeWheel = (currentOffset > 60) && !atBottom
         if isWheelEdgeMinimized != shouldMinimizeWheel {
             isWheelEdgeMinimized = shouldMinimizeWheel
+        }
+        if atBottom && currentOffset > 18 {
+            manualWheelExpandFloorByPageID[pageID] = currentOffset
         }
     }
 
     func expandForScrollToTop(pageID: String) {
         offsetsByPageID[pageID] = 0
-        upwardWheelPull = 0
+        isAtBottomByPageID[pageID] = false
         manualWheelExpandFloorByPageID[pageID] = nil
         if isCollapsed {
             isCollapsed = false
@@ -1152,7 +1162,6 @@ private final class HomeFabState {
     }
 
     func expandWheel(pageID: String) {
-        upwardWheelPull = 0
         manualWheelExpandFloorByPageID[pageID] = offsetsByPageID[pageID] ?? 0
         if isWheelEdgeMinimized {
             isWheelEdgeMinimized = false
@@ -1160,7 +1169,6 @@ private final class HomeFabState {
     }
 
     func minimizeWheel(pageID: String) {
-        upwardWheelPull = 0
         manualWheelExpandFloorByPageID[pageID] = nil
         if !isWheelEdgeMinimized {
             isWheelEdgeMinimized = true

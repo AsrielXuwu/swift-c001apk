@@ -418,10 +418,10 @@ public struct UserDetailView: View {
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.y + geo.contentInsets.top
-        } action: { _, newOffset in
-            headerScroll.recordScrollOffset(newOffset, for: item)
+        .onScrollGeometryChange(for: VerticalScrollMetrics.self) { geo in
+            VerticalScrollMetrics(geometry: geo)
+        } action: { _, metrics in
+            headerScroll.recordScrollMetrics(metrics, for: item)
         }
         .refreshable {
             await reloadProfileHeader(showPromptOnCaptcha: true)
