@@ -25,6 +25,7 @@ public final class FeedDetailViewModel {
     public private(set) var isLoadingAnswers = false
     public private(set) var isLoadingMoreAnswers = false
     public private(set) var isTogglingAuthorFollow = false
+    public private(set) var isTogglingPinReply = false
     public private(set) var hasMoreReplies = true
     public private(set) var hasMoreAnswers = true
     public private(set) var errorMessage: String?
@@ -546,25 +547,32 @@ public final class FeedDetailViewModel {
     }
 
     public func togglePinReply(_ reply: ReplyItem, appState: AppState) async {
+        guard !isTogglingPinReply else { return }
+        isTogglingPinReply = true
+        defer { isTogglingPinReply = false }
+
         let shouldUnpin = reply.isTop
         do {
             try await API.pinReply(feedID: feedID, replyID: shouldUnpin ? nil : reply.id)
-            for idx in replies.indices {
-                replies[idx].isTop = (!shouldUnpin && replies[idx].id == reply.id)
-            }
-            if var currentFeed = feed {
-                if shouldUnpin {
-                    currentFeed.topReplyRows.removeAll { $0.id == reply.id }
-                } else {
-                    var pinnedCopy = reply
-                    pinnedCopy.isTop = true
-                    currentFeed.topReplyRows = [pinnedCopy]
+            withAnimation(.snappy(duration: 0.24)) {
+                for idx in replies.indices {
+                    replies[idx].isTop = (!shouldUnpin && replies[idx].id == reply.id)
                 }
-                feed = currentFeed
-                appState.cacheFeedDetail(currentFeed, verified: appState.verifiedDetailIDs.contains(feedID))
+                if var currentFeed = feed {
+                    if shouldUnpin {
+                        currentFeed.topReplyRows.removeAll()
+                    } else {
+                        var pinnedCopy = reply
+                        pinnedCopy.isTop = true
+                        currentFeed.topReplyRows = [pinnedCopy]
+                    }
+                    feed = currentFeed
+                }
+            }
+            if let updatedFeed = feed {
+                appState.cacheFeedDetail(updatedFeed, verified: appState.verifiedDetailIDs.contains(feedID))
             }
             appState.showToast(shouldUnpin ? "已取消置顶" : "已置顶评论")
-            await loadAll(appState: appState, forceRefreshDetail: true)
         } catch {
             _ = await appState.handleAPIError(error)
         }
