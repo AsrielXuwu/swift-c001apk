@@ -1653,7 +1653,8 @@ private struct MinimalBackButtonObserver: UIViewControllerRepresentable {
 }
 
 /// Native top-bar horizontal category strip designed for `ToolbarItem(placement: .topBarLeading)`.
-/// Relies on the system iOS 26 navigation bar glass platter for native morphing transitions across Push/Pop.
+/// Relies on the system iOS 26 navigation bar glass platter for native morphing transitions across Push/Pop,
+/// and supports native long-press `UIMenu` expansion with continuous hold-drag selection directly from the platter.
 public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
     public let items: [Item]
     public let selection: Item?
@@ -1666,7 +1667,6 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
     public var onReselect: ((Item) -> Void)?
 
     @Environment(\.toolbarContainerWidth) private var toolbarContainerWidth
-    @Namespace private var pillNamespace
     @State private var measuredContentWidth: CGFloat = 0
 
     public init(
@@ -1718,6 +1718,49 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
     public var body: some View {
         let _ = badgeRevision
         let maxAllowedWidth = effectiveMaxWidth
+        let resolvedWidth = measuredContentWidth > 0 ? min(max(measuredContentWidth, 64), maxAllowedWidth) : maxAllowedWidth
+        let stripContent = ToolbarCategoryStripContent(
+            items: items,
+            selection: selection,
+            titleProvider: titleProvider,
+            badgeProvider: badgeProvider,
+            badgeRevision: badgeRevision,
+            resolvedWidth: resolvedWidth,
+            measuredContentWidth: $measuredContentWidth,
+            onSelect: onSelect,
+            onReselect: onReselect
+        )
+
+        ToolbarCategoryStripMenuHost(
+            preferredWidth: resolvedWidth,
+            items: items,
+            selection: selection,
+            titleProvider: titleProvider,
+            badgeProvider: badgeProvider,
+            badgeRevision: badgeRevision,
+            onSelect: onSelect,
+            onReselect: onReselect,
+            content: stripContent
+        )
+        .frame(width: resolvedWidth, height: 38)
+    }
+}
+
+private struct ToolbarCategoryStripContent<Item: Identifiable & Hashable>: View where Item.ID: Hashable {
+    let items: [Item]
+    let selection: Item?
+    let titleProvider: (Item) -> String
+    let badgeProvider: ((Item) -> Int)?
+    let badgeRevision: Int
+    let resolvedWidth: CGFloat
+    @Binding var measuredContentWidth: CGFloat
+    let onSelect: (Item) -> Void
+    let onReselect: ((Item) -> Void)?
+
+    @Namespace private var pillNamespace
+
+    var body: some View {
+        let _ = badgeRevision
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
@@ -1773,10 +1816,7 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
                     }
                 }
             }
-            .frame(
-                width: measuredContentWidth > 0 ? min(max(measuredContentWidth, 64), maxAllowedWidth) : maxAllowedWidth,
-                height: 38
-            )
+            .frame(width: resolvedWidth, height: 38)
             .clipShape(Capsule())
             .onAppear {
                 if let id = selection?.id {
@@ -1789,6 +1829,197 @@ public struct ToolbarCategoryStrip<Item: Identifiable & Hashable>: View where It
                     proxy.scrollTo(newID, anchor: .center)
                 }
             }
+        }
+    }
+}
+
+private struct ToolbarCategoryStripMenuHost<Item: Identifiable & Hashable, Content: View>: UIViewRepresentable where Item.ID: Hashable {
+    let preferredWidth: CGFloat
+    let items: [Item]
+    let selection: Item?
+    let titleProvider: (Item) -> String
+    let badgeProvider: ((Item) -> Int)?
+    let badgeRevision: Int
+    let onSelect: (Item) -> Void
+    let onReselect: ((Item) -> Void)?
+    let content: Content
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> ToolbarCategoryMenuButton<Content> {
+        let button = ToolbarCategoryMenuButton(rootView: content, initialWidth: preferredWidth)
+        sync(button: button, coordinator: context.coordinator)
+        return button
+    }
+
+    func updateUIView(_ uiView: ToolbarCategoryMenuButton<Content>, context: Context) {
+        uiView.preferredWidth = preferredWidth
+        uiView.hostingController.rootView = content
+        sync(button: uiView, coordinator: context.coordinator)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ToolbarCategoryMenuButton<Content>, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? uiView.preferredWidth, height: 38)
+    }
+
+    private func sync(button: ToolbarCategoryMenuButton<Content>, coordinator: Coordinator) {
+        coordinator.latestItems = items
+        coordinator.latestSelectionID = selection?.id
+        coordinator.onSelect = onSelect
+        coordinator.onReselect = onReselect
+
+        let hasMenu = items.count > 1
+        button.isContextMenuInteractionEnabled = hasMenu
+        guard hasMenu else {
+            if button.menu != nil {
+                button.menu = nil
+                button.lastMenuSignature = 0
+            }
+            return
+        }
+
+        var hasher = Hasher()
+        hasher.combine(items.map(\.id))
+        hasher.combine(items.map(titleProvider))
+        hasher.combine(selection?.id)
+        hasher.combine(badgeRevision)
+        if let badgeProvider {
+            for item in items {
+                hasher.combine(badgeProvider(item))
+            }
+        }
+        let signature = hasher.finalize()
+        guard !button.isMenuVisible, signature != button.lastMenuSignature else { return }
+        button.lastMenuSignature = signature
+
+        let actions: [UIAction] = items.enumerated().map { idx, item in
+            let title = titleProvider(item)
+            let isSelected = (selection?.id == item.id)
+            let unread = badgeProvider?(item) ?? 0
+            let subtitle = unread > 0 ? (unread > 99 ? "99+ 条未读" : "\(unread) 条未读") : nil
+            return UIAction(
+                title: title,
+                subtitle: subtitle,
+                state: isSelected ? .on : .off
+            ) { [weak coordinator] _ in
+                Task { @MainActor [weak coordinator] in
+                    coordinator?.handleSelection(at: idx)
+                }
+            }
+        }
+        button.menu = UIMenu(title: "", options: [], children: actions)
+    }
+
+    static func dismantleUIView(_ uiView: ToolbarCategoryMenuButton<Content>, coordinator: Coordinator) {
+        coordinator.onSelect = nil
+        coordinator.onReselect = nil
+        coordinator.latestItems = []
+        uiView.menu = nil
+    }
+
+    @MainActor
+    final class Coordinator {
+        var latestItems: [Item] = []
+        var latestSelectionID: Item.ID?
+        var onSelect: ((Item) -> Void)?
+        var onReselect: ((Item) -> Void)?
+
+        func handleSelection(at index: Int) {
+            guard latestItems.indices.contains(index) else { return }
+            let item = latestItems[index]
+            if latestSelectionID == item.id {
+                onReselect?(item)
+            } else {
+                withAnimation(.snappy(duration: 0.24)) {
+                    onSelect?(item)
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private final class ToolbarCategoryMenuButton<Content: View>: UIButton {
+    let hostingController: UIHostingController<Content>
+    var preferredWidth: CGFloat {
+        didSet {
+            if abs(oldValue - preferredWidth) > 0.5 {
+                invalidateIntrinsicContentSize()
+            }
+        }
+    }
+    var lastMenuSignature: Int = 0
+    private(set) var isMenuVisible = false
+    private let openHaptic = UIImpactFeedbackGenerator(style: .medium)
+
+    init(rootView: Content, initialWidth: CGFloat) {
+        self.hostingController = UIHostingController(rootView: rootView)
+        self.preferredWidth = initialWidth
+        super.init(frame: CGRect(x: 0, y: 0, width: initialWidth, height: 38))
+        backgroundColor = .clear
+        clipsToBounds = false
+        showsMenuAsPrimaryAction = false
+        preferredMenuElementOrder = .fixed
+        layer.cornerRadius = 19
+        layer.cornerCurve = .continuous
+
+        hostingController.view.backgroundColor = .clear
+        hostingController.view.isUserInteractionEnabled = true
+        hostingController.sizingOptions = []
+        addSubview(hostingController.view)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: preferredWidth, height: 38)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height * 0.5
+        if hostingController.view.frame != bounds {
+            hostingController.view.frame = bounds
+        }
+    }
+
+    // Let child SwiftUI Buttons and horizontal ScrollView handle taps and swipes natively;
+    // UIButton's built-in contextMenuInteraction handles long-press -> continuous menu scrubbing.
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        false
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        willDisplayMenuFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+        isMenuVisible = true
+        openHaptic.prepare()
+        openHaptic.impactOccurred()
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        willEndFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+        if let animator {
+            animator.addCompletion { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.isMenuVisible = false
+                }
+            }
+        } else {
+            isMenuVisible = false
         }
     }
 }
