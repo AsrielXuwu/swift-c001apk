@@ -80,44 +80,35 @@ public struct HomeView: View {
                 holdReleaseTask?.cancel()
                 holdReleaseTask = nil
             }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .bottomTrailing) {
                 let shouldPreserveTabInset = !appState.homeNavigationPath.isEmpty || isHoldingTabInsetForReturn || appState.isTabBarHidden(for: .home)
                 let missingTabInset = shouldPreserveTabInset ? max(0, lastRootBottomInset - currentSafeAreaBottom) : 0
                 let wheelKey = activeWheelKey(for: activeDisplayTab)
 
-                Group {
+                VStack(alignment: .trailing, spacing: 10) {
                     if !wheelKey.isEmpty {
                         homeBottomWheel(for: activeDisplayTab, proxy: proxy)
-                            .frame(maxWidth: 460)
-                            .frame(height: 58)
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 10 + missingTabInset)
+                            .frame(width: 112, height: 142)
                             .transition(
                                 .opacity
-                                    .combined(with: .scale(scale: 0.88, anchor: .bottom))
-                                    .combined(with: .offset(y: 12))
+                                    .combined(with: .scale(scale: 0.84, anchor: .bottomTrailing))
+                                    .combined(with: .offset(y: 10))
                             )
+                    }
+
+                    if !appState.settings.hideHomePublishButton {
+                        HomePublishFAB(fabState: fabState) {
+                            if appState.accounts.isLoggedIn {
+                                appState.composeMode = .newFeed
+                            } else {
+                                appState.showLoginSheet = true
+                            }
+                        }
                     }
                 }
                 .animation(.spring(response: 0.36, dampingFraction: 0.85), value: wheelKey)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if !appState.settings.hideHomePublishButton {
-                    let shouldPreserveTabInset = !appState.homeNavigationPath.isEmpty || isHoldingTabInsetForReturn || appState.isTabBarHidden(for: .home)
-                    let missingTabInset = shouldPreserveTabInset ? max(0, lastRootBottomInset - currentSafeAreaBottom) : 0
-                    let wheelOffset: CGFloat = activeWheelKey(for: activeDisplayTab).isEmpty ? 0 : 66
-
-                    HomePublishFAB(fabState: fabState) {
-                        if appState.accounts.isLoggedIn {
-                            appState.composeMode = .newFeed
-                        } else {
-                            appState.showLoginSheet = true
-                        }
-                    }
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 12 + missingTabInset + wheelOffset)
-                    .animation(.spring(response: 0.36, dampingFraction: 0.85), value: wheelOffset)
-                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 12 + missingTabInset)
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -574,8 +565,7 @@ public struct HomeView: View {
             FollowSegmentPageView(
                 viewModel: followViewModel,
                 seg: activeSeg,
-                isActivePage: HomeDisplayTab.builtin(.follow) == activeDisplayTab,
-                bottomInsetPadding: 78
+                isActivePage: HomeDisplayTab.builtin(.follow) == activeDisplayTab
             ) { oldOffset, newOffset in
                 fabState.recordScroll(
                     pageID: "follow-\(activeSeg.rawValue)",
@@ -631,7 +621,7 @@ public struct HomeView: View {
                             }
                         }
                     }
-                    .padding(.bottom, (viewModel.subCategoriesByTab[tab]?.count ?? 0) > 1 ? 78 : 16)
+                    .padding(.bottom, 16)
                 }
                 .background {
                     ActiveContentScrollViewBinder(

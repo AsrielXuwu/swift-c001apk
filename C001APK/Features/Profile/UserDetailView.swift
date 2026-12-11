@@ -402,7 +402,7 @@ public struct UserDetailView: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     tabBody(for: item)
                 }
-                .padding(.bottom, visibleUserTabs.count > 1 ? 78 : 16)
+                .padding(.bottom, 16)
             }
             .background {
                 ActiveContentScrollViewBinder(isActive: item == tab)

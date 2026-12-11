@@ -170,7 +170,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         private let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
         private var lastDetentIndex = 0
         private var isLongPressing = false
-        private var longPressLastX: CGFloat = 0
+        private var longPressLastY: CGFloat = 0
 
         func attach(to view: WheelHostView) {
             hostView = view
@@ -204,17 +204,17 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
             switch gesture.state {
             case .began:
                 isLongPressing = true
-                longPressLastX = location.x
+                longPressLastY = location.y
                 lastDetentIndex = hostView.clampedIndex(Int(round(hostView.currentContinuousIndex)))
                 impactFeedback.prepare()
                 selectionFeedback.prepare()
                 impactFeedback.impactOccurred()
                 hostView.setFocused(true, animated: true)
             case .changed:
-                let deltaX = location.x - longPressLastX
-                longPressLastX = location.x
+                let deltaY = location.y - longPressLastY
+                longPressLastY = location.y
                 if !hostView.scrollView.isDragging {
-                    hostView.applyContinuousDragDelta(deltaX)
+                    hostView.applyContinuousDragDelta(deltaY)
                 }
             case .ended, .cancelled, .failed:
                 isLongPressing = false
@@ -234,7 +234,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
             guard gesture.state == .ended, let hostView, !isLongPressing else { return }
             let tapPoint = gesture.location(in: hostView.stageView)
-            guard let tappedIndex = hostView.nearestVisibleItemIndex(toX: tapPoint.x) else { return }
+            guard let tappedIndex = hostView.nearestVisibleItemIndex(toY: tapPoint.y) else { return }
             if tappedIndex == hostView.committedIndex {
                 onReselectIndex?(tappedIndex)
                 return
@@ -254,7 +254,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         public func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard let hostView else { return }
             let contIdx = hostView.currentContinuousIndex
-            hostView.layoutCylinder(continuousIndex: contIdx)
+            hostView.layoutWheel(continuousIndex: contIdx)
 
             if scrollView.isDragging || scrollView.isDecelerating || isLongPressing {
                 let nearest = hostView.clampedIndex(Int(round(contIdx)))
@@ -273,9 +273,9 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         ) {
             guard let hostView, hostView.itemCount > 0 else { return }
             let step = hostView.scrollStep
-            let rawIdx = targetContentOffset.pointee.x / step
+            let rawIdx = targetContentOffset.pointee.y / step
             let snapped = hostView.clampedIndex(Int(round(rawIdx)))
-            targetContentOffset.pointee.x = CGFloat(snapped) * step
+            targetContentOffset.pointee.y = CGFloat(snapped) * step
         }
 
         public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -291,9 +291,9 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         private func commitSettledIndex() {
             guard let hostView else { return }
             let target = hostView.clampedIndex(Int(round(hostView.currentContinuousIndex)))
-            let targetX = CGFloat(target) * hostView.scrollStep
-            if abs(hostView.scrollView.contentOffset.x - targetX) > 0.5 {
-                hostView.scrollView.setContentOffset(CGPoint(x: targetX, y: 0), animated: true)
+            let targetY = CGFloat(target) * hostView.scrollStep
+            if abs(hostView.scrollView.contentOffset.y - targetY) > 0.5 {
+                hostView.scrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
             }
             if target != hostView.committedIndex {
                 hostView.committedIndex = target
@@ -306,8 +306,6 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
 @MainActor
 public final class WheelHostView: UIView {
     private static let blurCIContext = CIContext(options: [.useSoftwareRenderer: false])
-    private static let stepAngle: CGFloat = 24.0 * .pi / 180.0
-    private static let maxVisibleAngle: CGFloat = 78.0 * .pi / 180.0
 
     let scrollView = UIScrollView()
     let stageView = UIView()
@@ -322,13 +320,13 @@ public final class WheelHostView: UIView {
     private var lastBoundsSize: CGSize = .zero
     private var isDialFocused = false
 
-    let scrollStep: CGFloat = 70
+    let scrollStep: CGFloat = 29
     var committedIndex: Int = 0
     var itemCount: Int { currentItemIDs.count }
 
     var currentContinuousIndex: CGFloat {
         guard scrollStep > 0 else { return 0 }
-        return scrollView.contentOffset.x / scrollStep
+        return scrollView.contentOffset.y / scrollStep
     }
 
     override init(frame: CGRect) {
@@ -340,7 +338,8 @@ public final class WheelHostView: UIView {
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.bounces = true
-        scrollView.alwaysBounceHorizontal = true
+        scrollView.alwaysBounceVertical = true
+        scrollView.alwaysBounceHorizontal = false
         scrollView.isDirectionalLockEnabled = true
         scrollView.decelerationRate = .fast
         scrollView.contentInsetAdjustmentBehavior = .never
@@ -349,25 +348,25 @@ public final class WheelHostView: UIView {
         stageView.backgroundColor = .clear
         stageView.isUserInteractionEnabled = false
         stageView.clipsToBounds = false
-        stageView.layer.anchorPoint = CGPoint(x: 0.5, y: 1.0)
+        stageView.layer.anchorPoint = CGPoint(x: 1.0, y: 1.0)
         addSubview(stageView)
 
-        maskGradient.startPoint = CGPoint(x: 0, y: 0.5)
-        maskGradient.endPoint = CGPoint(x: 1, y: 0.5)
+        maskGradient.startPoint = CGPoint(x: 0.5, y: 0)
+        maskGradient.endPoint = CGPoint(x: 0.5, y: 1)
         maskGradient.colors = [
             UIColor.clear.cgColor,
-            UIColor.black.withAlphaComponent(0.55).cgColor,
+            UIColor.black.withAlphaComponent(0.50).cgColor,
             UIColor.black.cgColor,
             UIColor.black.cgColor,
-            UIColor.black.withAlphaComponent(0.55).cgColor,
+            UIColor.black.withAlphaComponent(0.50).cgColor,
             UIColor.clear.cgColor
         ]
-        maskGradient.locations = [0.0, 0.13, 0.27, 0.73, 0.87, 1.0]
+        maskGradient.locations = [0.0, 0.14, 0.30, 0.70, 0.86, 1.0]
         stageView.layer.mask = maskGradient
 
         centerPointerDot.layer.cornerRadius = 2
         centerPointerDot.backgroundColor = tintColor.withAlphaComponent(0.85)
-        addSubview(centerPointerDot)
+        stageView.addSubview(centerPointerDot)
 
         updateContrastShadow()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (selfView: WheelHostView, _) in
@@ -375,7 +374,7 @@ public final class WheelHostView: UIView {
             for itemView in selfView.itemViews {
                 itemView.invalidateBlurSnapshot()
             }
-            selfView.layoutCylinder(continuousIndex: selfView.currentContinuousIndex)
+            selfView.layoutWheel(continuousIndex: selfView.currentContinuousIndex)
         }
     }
 
@@ -387,7 +386,7 @@ public final class WheelHostView: UIView {
     public override func tintColorDidChange() {
         super.tintColorDidChange()
         centerPointerDot.backgroundColor = tintColor.withAlphaComponent(isDialFocused ? 1.0 : 0.82)
-        layoutCylinder(continuousIndex: currentContinuousIndex)
+        layoutWheel(continuousIndex: currentContinuousIndex)
     }
 
     private func updateContrastShadow() {
@@ -412,13 +411,13 @@ public final class WheelHostView: UIView {
             currentTitles = titles
             rebuildSubviews()
             committedIndex = clampedSel
-            scrollView.alwaysBounceHorizontal = itemIDs.count > 1
-            if bounds.width > 1 {
+            scrollView.alwaysBounceVertical = itemIDs.count > 1
+            if bounds.height > 1 {
                 updateScrollContentSize()
-                scrollView.setContentOffset(CGPoint(x: CGFloat(clampedSel) * scrollStep, y: 0), animated: false)
+                scrollView.setContentOffset(CGPoint(x: 0, y: CGFloat(clampedSel) * scrollStep), animated: false)
                 didInitialAlign = true
             }
-            layoutCylinder(continuousIndex: CGFloat(clampedSel))
+            layoutWheel(continuousIndex: CGFloat(clampedSel))
         } else if committedIndex != clampedSel {
             committedIndex = clampedSel
             if !scrollView.isDragging && !scrollView.isDecelerating {
@@ -439,8 +438,8 @@ public final class WheelHostView: UIView {
             itemViews.append(itemView)
         }
 
-        // Pre-allocate minor tick pool (4 minor ticks per visible gap across ~7 visible slots)
-        let poolCount = currentTitles.count > 1 ? 36 : 0
+        // Pre-allocate minor tick pool (3 minor ticks per visible gap across ~6 visible slots)
+        let poolCount = currentTitles.count > 1 ? 24 : 0
         for _ in 0..<poolCount {
             let tick = UIView()
             tick.layer.cornerRadius = 0.6
@@ -448,12 +447,12 @@ public final class WheelHostView: UIView {
             stageView.addSubview(tick)
             minorTickViews.append(tick)
         }
-        bringSubviewToFront(centerPointerDot)
+        stageView.bringSubviewToFront(centerPointerDot)
     }
 
     private func updateScrollContentSize() {
         let extra = CGFloat(max(0, currentItemIDs.count - 1)) * scrollStep
-        let targetSize = CGSize(width: bounds.width + extra, height: bounds.height)
+        let targetSize = CGSize(width: bounds.width, height: bounds.height + extra)
         if scrollView.contentSize != targetSize {
             scrollView.contentSize = targetSize
         }
@@ -463,32 +462,30 @@ public final class WheelHostView: UIView {
         super.layoutSubviews()
         scrollView.frame = bounds
 
-        // Keep stageView layer anchorPoint at bottom-center without shifting frame
         let savedTransform = stageView.transform
         stageView.transform = .identity
         stageView.frame = bounds
         maskGradient.frame = stageView.bounds
+        centerPointerDot.frame = CGRect(x: bounds.width - 4, y: bounds.midY - 2, width: 4, height: 4)
         stageView.transform = savedTransform
-
-        centerPointerDot.frame = CGRect(x: bounds.midX - 2, y: bounds.height - 5, width: 4, height: 4)
 
         let sizeChanged = bounds.size != lastBoundsSize
         lastBoundsSize = bounds.size
-        if sizeChanged && bounds.width > 1 {
+        if sizeChanged && bounds.height > 1 {
             updateScrollContentSize()
             if !didInitialAlign {
-                let targetX = CGFloat(committedIndex) * scrollStep
-                scrollView.contentOffset = CGPoint(x: targetX, y: 0)
+                let targetY = CGFloat(committedIndex) * scrollStep
+                scrollView.contentOffset = CGPoint(x: 0, y: targetY)
                 didInitialAlign = true
             }
         }
-        layoutCylinder(continuousIndex: currentContinuousIndex)
+        layoutWheel(continuousIndex: currentContinuousIndex)
     }
 
     func setFocused(_ focused: Bool, animated: Bool) {
         guard isDialFocused != focused else { return }
         isDialFocused = focused
-        let targetTransform = focused ? CGAffineTransform(scaleX: 1.15, y: 1.15) : .identity
+        let targetTransform = focused ? CGAffineTransform(scaleX: 1.18, y: 1.18) : .identity
         let apply = {
             self.stageView.transform = targetTransform
             self.centerPointerDot.backgroundColor = self.tintColor.withAlphaComponent(focused ? 1.0 : 0.82)
@@ -508,17 +505,17 @@ public final class WheelHostView: UIView {
         }
     }
 
-    func applyContinuousDragDelta(_ deltaX: CGFloat) {
+    func applyContinuousDragDelta(_ deltaY: CGFloat) {
         guard itemCount > 1 else { return }
-        let maxX = CGFloat(max(0, itemCount - 1)) * scrollStep
-        let currentX = scrollView.contentOffset.x
+        let maxY = CGFloat(max(0, itemCount - 1)) * scrollStep
+        let currentY = scrollView.contentOffset.y
         let effectiveDelta: CGFloat
-        if (currentX < 0 && deltaX > 0) || (currentX > maxX && deltaX < 0) {
-            effectiveDelta = deltaX * 0.28
+        if (currentY < 0 && deltaY > 0) || (currentY > maxY && deltaY < 0) {
+            effectiveDelta = deltaY * 0.28
         } else {
-            effectiveDelta = deltaX
+            effectiveDelta = deltaY
         }
-        scrollView.contentOffset.x = currentX - effectiveDelta
+        scrollView.contentOffset.y = currentY - effectiveDelta
     }
 
     func snapToNearestItem(animated: Bool) -> Int {
@@ -529,23 +526,23 @@ public final class WheelHostView: UIView {
 
     func scrollToIndex(_ index: Int, animated: Bool) {
         let clamped = clampedIndex(index)
-        let targetX = CGFloat(clamped) * scrollStep
-        guard bounds.width > 1 else {
+        let targetY = CGFloat(clamped) * scrollStep
+        guard bounds.height > 1 else {
             committedIndex = clamped
             return
         }
-        if abs(scrollView.contentOffset.x - targetX) > 0.5 {
-            scrollView.setContentOffset(CGPoint(x: targetX, y: 0), animated: animated)
+        if abs(scrollView.contentOffset.y - targetY) > 0.5 {
+            scrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
         } else {
-            layoutCylinder(continuousIndex: CGFloat(clamped))
+            layoutWheel(continuousIndex: CGFloat(clamped))
         }
     }
 
-    func nearestVisibleItemIndex(toX tapX: CGFloat) -> Int? {
+    func nearestVisibleItemIndex(toY tapY: CGFloat) -> Int? {
         var bestIdx: Int?
-        var bestDist: CGFloat = 56
+        var bestDist: CGFloat = 24
         for (idx, view) in itemViews.enumerated() where !view.isHidden {
-            let d = abs(view.center.x - tapX)
+            let d = abs(view.center.y - tapY)
             if d < bestDist {
                 bestDist = d
                 bestIdx = idx
@@ -554,74 +551,54 @@ public final class WheelHostView: UIView {
         return bestIdx
     }
 
-    func layoutCylinder(continuousIndex: CGFloat) {
+    func layoutWheel(continuousIndex: CGFloat) {
         let width = bounds.width
         let height = bounds.height
         guard width > 1, height > 1 else { return }
 
-        let radius = max(136, width * 0.52)
-        let midX = width * 0.5
-        let labelY: CGFloat = height * 0.38
-        let tickY: CGFloat = height - 14.5
+        let midY = height * 0.5
+        let itemWidth = max(60, width - 8)
+        let visibleSlots: CGFloat = 2.9
 
         for (idx, itemView) in itemViews.enumerated() {
             let dist = CGFloat(idx) - continuousIndex
-            let theta = dist * Self.stepAngle
-            let absTheta = abs(theta)
-            guard absTheta <= Self.maxVisibleAngle else {
+            let absDist = abs(dist)
+            guard absDist <= visibleSlots else {
                 itemView.isHidden = true
                 continue
             }
             itemView.isHidden = false
 
-            let projectedX = midX + radius * sin(theta)
-            let depthCos = cos(theta)
-            let scale = 0.70 + 0.30 * depthCos
-            var t = CATransform3DIdentity
-            t.m34 = -1.0 / 260.0
-            t = CATransform3DRotate(t, theta, 0, 1, 0)
-            t = CATransform3DScale(t, scale, scale, 1)
-
-            itemView.applyCylinderState(
-                center: CGPoint(x: projectedX, y: labelY),
-                tickOffsetY: tickY - labelY,
-                transform3D: t,
-                absDistance: abs(dist),
+            let y = midY + dist * scrollStep
+            itemView.applyFlatWheelState(
+                center: CGPoint(x: itemWidth * 0.5, y: y),
+                containerWidth: itemWidth,
+                absDistance: absDist,
                 accentColor: tintColor,
                 blurCIContext: Self.blurCIContext
             )
         }
 
         guard !minorTickViews.isEmpty, itemCount > 1 else { return }
-        let halfSlots = Self.maxVisibleAngle / Self.stepAngle
-        let minStep = max(0, Int(floor((continuousIndex - halfSlots) * 5.0)))
-        let maxStep = min((itemCount - 1) * 5, Int(ceil((continuousIndex + halfSlots) * 5.0)))
+        let minStep = max(0, Int(floor((continuousIndex - visibleSlots) * 4.0)))
+        let maxStep = min((itemCount - 1) * 4, Int(ceil((continuousIndex + visibleSlots) * 4.0)))
         var tickCursor = 0
 
         if minStep <= maxStep {
-            for q in minStep...maxStep where q % 5 != 0 {
+            for q in minStep...maxStep where q % 4 != 0 {
                 guard tickCursor < minorTickViews.count else { break }
-                let stepPos = CGFloat(q) * 0.2
+                let stepPos = CGFloat(q) * 0.25
                 let dist = stepPos - continuousIndex
-                let theta = dist * Self.stepAngle
-                let absTheta = abs(theta)
-                guard absTheta <= Self.maxVisibleAngle else { continue }
+                let absDist = abs(dist)
+                guard absDist <= visibleSlots else { continue }
 
                 let tickView = minorTickViews[tickCursor]
                 tickCursor += 1
                 tickView.isHidden = false
 
-                let projectedX = midX + radius * sin(theta)
-                let depthCos = cos(theta)
-                let scale = 0.70 + 0.30 * depthCos
-                let edgeAlpha = max(0.0, 1.0 - abs(dist) * 0.34)
-                tickView.bounds = CGRect(x: 0, y: 0, width: 1.2, height: 5)
-                tickView.center = CGPoint(x: projectedX, y: tickY)
-                var t = CATransform3DIdentity
-                t.m34 = -1.0 / 260.0
-                t = CATransform3DRotate(t, theta, 0, 1, 0)
-                t = CATransform3DScale(t, scale, scale, 1)
-                tickView.layer.transform = t
+                let y = midY + dist * scrollStep
+                let edgeAlpha = max(0.0, 1.0 - absDist * 0.36)
+                tickView.frame = CGRect(x: itemWidth - 5, y: y - 0.6, width: 5, height: 1.2)
                 tickView.backgroundColor = UIColor.secondaryLabel.withAlphaComponent(0.38 * edgeAlpha)
             }
         }
@@ -639,6 +616,7 @@ public final class WheelHostView: UIView {
         private var currentTitle: String
         private var blurDirty = true
         private var lastHighlighted = false
+        private var lastConfiguredWidth: CGFloat = 0
 
         init(title: String) {
             self.currentTitle = title
@@ -647,8 +625,10 @@ public final class WheelHostView: UIView {
             isUserInteractionEnabled = false
 
             sharpLabel.text = title
-            sharpLabel.font = UIFont.systemFont(ofSize: 16, weight: .medium)
-            sharpLabel.textAlignment = .center
+            sharpLabel.font = UIFont.systemFont(ofSize: 15, weight: .medium)
+            sharpLabel.textAlignment = .right
+            sharpLabel.adjustsFontSizeToFitWidth = true
+            sharpLabel.minimumScaleFactor = 0.78
             sharpLabel.lineBreakMode = .byTruncatingTail
             addSubview(sharpLabel)
 
@@ -658,8 +638,6 @@ public final class WheelHostView: UIView {
 
             majorTick.layer.cornerRadius = 1.25
             addSubview(majorTick)
-
-            layoutLabelBounds()
         }
 
         @available(*, unavailable)
@@ -667,12 +645,12 @@ public final class WheelHostView: UIView {
             fatalError("init(coder:) has not been implemented")
         }
 
-        private func layoutLabelBounds() {
-            let maxSize = sharpLabel.sizeThatFits(CGSize(width: 112, height: 28))
-            let clampedW = min(112, ceil(maxSize.width) + 6)
-            let clampedH = ceil(maxSize.height) + 2
-            bounds = CGRect(x: 0, y: 0, width: clampedW, height: clampedH)
-            sharpLabel.frame = bounds
+        private func updateBoundsIfNeeded(width: CGFloat) {
+            guard abs(width - lastConfiguredWidth) > 0.5 else { return }
+            lastConfiguredWidth = width
+            let height: CGFloat = 24
+            bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            sharpLabel.frame = CGRect(x: 0, y: 0, width: max(24, width - 20), height: height)
             blurDirty = true
         }
 
@@ -681,16 +659,19 @@ public final class WheelHostView: UIView {
         }
 
         private func ensureBlurSnapshotIfNeeded(ciContext: CIContext) {
-            guard blurDirty, bounds.width > 1, bounds.height > 1 else { return }
+            guard blurDirty, sharpLabel.bounds.width > 1, sharpLabel.bounds.height > 1 else { return }
             blurDirty = false
 
+            let labelRect = sharpLabel.frame
             let pad: CGFloat = 8
-            let paddedSize = CGSize(width: bounds.width + pad * 2, height: bounds.height + pad * 2)
-            let snapshotLabel = UILabel(frame: CGRect(x: pad, y: pad, width: bounds.width, height: bounds.height))
+            let paddedSize = CGSize(width: labelRect.width + pad * 2, height: labelRect.height + pad * 2)
+            let snapshotLabel = UILabel(frame: CGRect(x: pad, y: pad, width: labelRect.width, height: labelRect.height))
             snapshotLabel.text = currentTitle
-            snapshotLabel.font = UIFont.systemFont(ofSize: 16, weight: .medium)
+            snapshotLabel.font = UIFont.systemFont(ofSize: 15, weight: .medium)
             snapshotLabel.textColor = UIColor.label.withAlphaComponent(0.84)
-            snapshotLabel.textAlignment = .center
+            snapshotLabel.textAlignment = .right
+            snapshotLabel.adjustsFontSizeToFitWidth = true
+            snapshotLabel.minimumScaleFactor = 0.78
             snapshotLabel.lineBreakMode = .byTruncatingTail
 
             let format = UIGraphicsImageRendererFormat()
@@ -700,9 +681,10 @@ public final class WheelHostView: UIView {
                 snapshotLabel.layer.render(in: ctx.cgContext)
             }
 
+            let targetFrame = CGRect(x: labelRect.minX - pad, y: labelRect.minY - pad, width: paddedSize.width, height: paddedSize.height)
             guard let ciInput = CIImage(image: sharpImg) else {
                 blurredView.image = sharpImg
-                blurredView.frame = CGRect(x: -pad, y: -pad, width: paddedSize.width, height: paddedSize.height)
+                blurredView.frame = targetFrame
                 return
             }
             let blurFilter = CIFilter.gaussianBlur()
@@ -714,42 +696,48 @@ public final class WheelHostView: UIView {
             } else {
                 blurredView.image = sharpImg
             }
-            blurredView.frame = CGRect(x: -pad, y: -pad, width: paddedSize.width, height: paddedSize.height)
+            blurredView.frame = targetFrame
         }
 
-        func applyCylinderState(
+        func applyFlatWheelState(
             center: CGPoint,
-            tickOffsetY: CGFloat,
-            transform3D: CATransform3D,
+            containerWidth: CGFloat,
             absDistance: CGFloat,
             accentColor: UIColor,
             blurCIContext: CIContext
         ) {
+            updateBoundsIfNeeded(width: containerWidth)
             self.center = center
-            self.layer.transform = transform3D
 
             let isHighlighted = absDistance < 0.42
             if isHighlighted != lastHighlighted {
                 lastHighlighted = isHighlighted
-                sharpLabel.font = UIFont.systemFont(ofSize: 16, weight: isHighlighted ? .semibold : .medium)
+                sharpLabel.font = UIFont.systemFont(
+                    ofSize: isHighlighted ? 16 : 15,
+                    weight: isHighlighted ? .semibold : .medium
+                )
             }
             sharpLabel.textColor = isHighlighted ? accentColor : UIColor.label.withAlphaComponent(0.84)
 
-            let edgeAlpha = isHighlighted ? 1.0 : max(0.08, 1.0 - absDistance * 0.25)
-            if absDistance >= 0.42 {
+            let edgeAlpha = isHighlighted ? 1.0 : max(0.06, 1.0 - absDistance * 0.30)
+            if absDistance >= 0.48 {
                 ensureBlurSnapshotIfNeeded(ciContext: blurCIContext)
-                let blurMix = min(1.0, (absDistance - 0.42) / 1.35)
-                sharpLabel.alpha = (1.0 - blurMix * 0.88) * edgeAlpha
-                blurredView.alpha = blurMix * 0.92 * edgeAlpha
+                let blurMix = min(1.0, (absDistance - 0.48) / 1.35)
+                sharpLabel.alpha = (1.0 - blurMix * 0.90) * edgeAlpha
+                blurredView.alpha = blurMix * 0.94 * edgeAlpha
             } else {
                 sharpLabel.alpha = edgeAlpha
                 blurredView.alpha = 0
             }
 
-            let tickW: CGFloat = isHighlighted ? 2.5 : 1.5
-            let tickH: CGFloat = isHighlighted ? 11.0 : 7.0
-            majorTick.bounds = CGRect(x: 0, y: 0, width: tickW, height: tickH)
-            majorTick.center = CGPoint(x: bounds.midX, y: bounds.midY + tickOffsetY)
+            let tickW: CGFloat = isHighlighted ? 14.0 : 8.0
+            let tickH: CGFloat = isHighlighted ? 2.5 : 1.5
+            majorTick.frame = CGRect(
+                x: bounds.width - tickW,
+                y: bounds.midY - tickH * 0.5,
+                width: tickW,
+                height: tickH
+            )
             majorTick.backgroundColor = isHighlighted
                 ? accentColor
                 : UIColor.secondaryLabel.withAlphaComponent(0.55 * edgeAlpha)
@@ -758,8 +746,8 @@ public final class WheelHostView: UIView {
 }
 
 public extension View {
-    /// Attaches a bottom-centered 120Hz cylindrical category wheel above the tab bar
-    /// with smooth cloud insertion/removal transitions.
+    /// Attaches a bottom-right UIKit 120Hz flat vertical category wheel overlay
+    /// with smooth cloud insertion/removal animations.
     func bottomCategoryWheel<Item: Identifiable & Hashable>(
         isVisible: Bool = true,
         items: [Item],
@@ -770,7 +758,7 @@ public extension View {
     ) -> some View where Item.ID: Hashable {
         let shouldShow = isVisible && items.count > 1
         return self
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .bottomTrailing) {
                 Group {
                     if shouldShow {
                         FloatingCategoryWheel(
@@ -780,14 +768,13 @@ public extension View {
                             onSelect: onSelect,
                             onReselect: onReselect
                         )
-                        .frame(maxWidth: 460)
-                        .frame(height: 58)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
+                        .frame(width: 112, height: 142)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 12)
                         .transition(
                             .opacity
-                                .combined(with: .scale(scale: 0.88, anchor: .bottom))
-                                .combined(with: .offset(y: 12))
+                                .combined(with: .scale(scale: 0.84, anchor: .bottomTrailing))
+                                .combined(with: .offset(y: 10))
                         )
                     }
                 }

@@ -524,7 +524,7 @@ public struct TopicDetailView: View {
                         }
                     }
                 }
-                .padding(.bottom, activeTabs.count > 1 ? 78 : 16)
+                .padding(.bottom, 16)
             }
             .background {
                 ActiveContentScrollViewBinder(isActive: isCurrentTab)
@@ -1158,7 +1158,7 @@ public struct ProductDetailView: View {
                         }
                     }
                 }
-                .padding(.bottom, activeChips.count > 1 ? 78 : 16)
+                .padding(.bottom, 16)
             }
             .background {
                 ActiveContentScrollViewBinder(isActive: isCurrentTab)
@@ -2638,7 +2638,7 @@ public struct CollectionDetailView: View {
                                             }
                                         }
                                     }
-                                    .padding(.bottom, colTabs.count > 1 ? 78 : 16)
+                                    .padding(.bottom, 16)
                                 }
                                 .background {
                                     ActiveContentScrollViewBinder(isActive: tab.id == selectedTabID)

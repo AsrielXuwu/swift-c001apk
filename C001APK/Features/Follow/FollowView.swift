@@ -106,20 +106,17 @@ public struct FollowSegmentPageView: View {
     let viewModel: FollowViewModel
     let seg: FollowSegment
     var isActivePage: Bool = true
-    var bottomInsetPadding: CGFloat = 16
     var onScrollDelta: ((CGFloat, CGFloat) -> Void)? = nil
 
     public init(
         viewModel: FollowViewModel,
         seg: FollowSegment,
         isActivePage: Bool = true,
-        bottomInsetPadding: CGFloat = 16,
         onScrollDelta: ((CGFloat, CGFloat) -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.seg = seg
         self.isActivePage = isActivePage
-        self.bottomInsetPadding = bottomInsetPadding
         self.onScrollDelta = onScrollDelta
     }
 
@@ -193,7 +190,7 @@ public struct FollowSegmentPageView: View {
                         }
                     }
                     .padding(.top, 2)
-                    .padding(.bottom, bottomInsetPadding)
+                    .padding(.bottom, 16)
                 }
                 .background {
                     ActiveContentScrollViewBinder(isActive: isActivePage)
