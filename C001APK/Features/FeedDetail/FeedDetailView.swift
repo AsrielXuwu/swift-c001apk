@@ -266,13 +266,15 @@ public struct FeedDetailView: View {
                             FeedRatingCardView(info: ratingInfo, style: .detail)
                         }
 
-                        if !feed.articleParts.isEmpty {
+                        if feed.hasInterleavedArticleContent {
                             articleContent(feed)
                         } else {
+                            let displayBody = feed.resolvedNonInterleavedBodyMessage
+                            let displayMedia = feed.resolvedNonInterleavedMediaItems
                             VStack(alignment: .leading, spacing: 12) {
-                                if !feed.message.isEmpty {
+                                if !displayBody.isEmpty {
                                     RichTextView(
-                                        html: feed.message,
+                                        html: displayBody,
                                         fontSize: 16 * appState.settings.fontScale,
                                         showEmoji: appState.settings.showEmoji,
                                         onLinkTap: { link in
@@ -284,12 +286,8 @@ public struct FeedDetailView: View {
                                 if let videoInfo = feed.videoInfo {
                                     FeedVideoCardView(video: videoInfo)
                                 }
-                                if !feed.mediaItems.isEmpty {
-                                    if feed.kind == .feedArticle {
-                                        expandedArticleImages(feed)
-                                    } else {
-                                        MediaGridView(items: feed.mediaItems)
-                                    }
+                                if !displayMedia.isEmpty {
+                                    MediaGridView(items: displayMedia)
                                 }
                             }
                         }
@@ -637,24 +635,6 @@ public struct FeedDetailView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-        }
-    }
-
-    @ViewBuilder
-    private func expandedArticleImages(_ feed: FeedItem) -> some View {
-        ForEach(Array(feed.mediaItems.enumerated()), id: \.offset) { idx, media in
-            let itemPrefix = "article-media-\(detailSeed)"
-            FeedArticleImageView(
-                media: media,
-                sourceID: "\(itemPrefix)-\(idx)",
-                defaultRatio: 1.5,
-                minRatio: 0.22,
-                maxRatio: 3.4,
-                onTap: {
-                    appState.openMedia(feed.mediaItems, at: idx, sourcePrefix: itemPrefix)
-                },
-                onShareFile: { articleShareImageURL = $0 }
-            )
         }
     }
 

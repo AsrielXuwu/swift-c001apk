@@ -290,14 +290,27 @@ public struct MediaActionsContextMenu: View {
 
     nonisolated private static func prepareLivePhotoPair(photoData: Data, videoURL: URL) async -> (photoURL: URL, videoURL: URL)? {
         guard !photoData.isEmpty,
-              let source = CGImageSourceCreateWithData(photoData as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              let source = CGImageSourceCreateWithData(photoData as CFData, nil) else {
             return nil
         }
 
         let assetIdentifier = UUID().uuidString
         let tempDir = FileManager.default.temporaryDirectory
-        let photoOutURL = tempDir.appendingPathComponent("live-photo-\(assetIdentifier)").appendingPathExtension("jpg")
+        let sourceType = CGImageSourceGetType(source) as String?
+        let targetTypeIdentifier: String
+        let targetExt: String
+        if sourceType == UTType.heic.identifier {
+            targetTypeIdentifier = UTType.heic.identifier
+            targetExt = "heic"
+        } else if sourceType == UTType.heif.identifier {
+            targetTypeIdentifier = UTType.heif.identifier
+            targetExt = "heif"
+        } else {
+            targetTypeIdentifier = UTType.jpeg.identifier
+            targetExt = "jpg"
+        }
+
+        let photoOutURL = tempDir.appendingPathComponent("live-photo-\(assetIdentifier)").appendingPathExtension(targetExt)
         let videoOutURL = tempDir.appendingPathComponent("live-video-\(assetIdentifier)").appendingPathExtension("mov")
 
         var properties = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]) ?? [:]
@@ -305,12 +318,43 @@ public struct MediaActionsContextMenu: View {
         makerApple["17"] = assetIdentifier
         properties[kCGImagePropertyMakerAppleDictionary as String] = makerApple
 
-        guard let dest = CGImageDestinationCreateWithURL(photoOutURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-            return nil
+        let auxDataPairs: [(CFString, CFDictionary)] = [
+            kCGImageAuxiliaryDataTypeHDRGainMap,
+            kCGImageAuxiliaryDataTypeISOGainMap
+        ].compactMap { auxType in
+            guard let auxInfo = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, auxType) else {
+                return nil
+            }
+            return (auxType, auxInfo)
         }
-        CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else {
-            try? FileManager.default.removeItem(at: photoOutURL)
+
+        func writeStillImage(to url: URL, typeIdentifier: String, useSourceCopy: Bool) -> Bool {
+            try? FileManager.default.removeItem(at: url)
+            guard let dest = CGImageDestinationCreateWithURL(url as CFURL, typeIdentifier as CFString, 1, nil) else {
+                return false
+            }
+            if useSourceCopy {
+                CGImageDestinationAddImageFromSource(dest, source, 0, properties as CFDictionary)
+            } else {
+                guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                    return false
+                }
+                CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)
+            }
+            for (auxType, auxInfo) in auxDataPairs {
+                CGImageDestinationAddAuxiliaryDataInfo(dest, auxType, auxInfo)
+            }
+            guard CGImageDestinationFinalize(dest) else {
+                try? FileManager.default.removeItem(at: url)
+                return false
+            }
+            return true
+        }
+
+        let canUseSourceCopy = (sourceType == UTType.jpeg.identifier || sourceType == UTType.heic.identifier || sourceType == UTType.heif.identifier)
+        let wroteStill = (canUseSourceCopy && writeStillImage(to: photoOutURL, typeIdentifier: targetTypeIdentifier, useSourceCopy: true))
+            || writeStillImage(to: photoOutURL, typeIdentifier: targetTypeIdentifier, useSourceCopy: false)
+        guard wroteStill else {
             return nil
         }
 
@@ -348,12 +392,18 @@ public struct MediaActionsContextMenu: View {
                 return url
             }
         }
-        // Check if JPEG or PNG magic bytes; if WebP or non-standard container, transcode to high-quality JPEG so PHPhotoLibrary never crashes or rejects it.
+        // Check if JPEG, PNG, or HEIC/HEIF container; preserve original bytes so HDR Gain Maps stay intact.
         let isJPEG = data.starts(with: [0xFF, 0xD8])
         let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47])
         if isJPEG || isPNG {
             let ext = isPNG ? "png" : "jpg"
             let url = tempDir.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            if (try? data.write(to: url, options: .atomic)) != nil {
+                return url
+            }
+        }
+        if let heicExt = detectedHEIFExtension(in: data) {
+            let url = tempDir.appendingPathComponent(UUID().uuidString).appendingPathExtension(heicExt)
             if (try? data.write(to: url, options: .atomic)) != nil {
                 return url
             }
@@ -364,6 +414,27 @@ public struct MediaActionsContextMenu: View {
             if (try? jpegData.write(to: url, options: .atomic)) != nil {
                 return url
             }
+        }
+        return nil
+    }
+
+    nonisolated private static func detectedHEIFExtension(in data: Data) -> String? {
+        if data.count >= 12,
+           data.dropFirst(4).starts(with: [0x66, 0x74, 0x79, 0x70]), // "ftyp"
+           let brand = String(bytes: data.dropFirst(8).prefix(4), encoding: .ascii) {
+            switch brand {
+            case "heic", "heix", "hevc", "hevx":
+                return "heic"
+            case "mif1", "msf1":
+                return "heif"
+            default:
+                break
+            }
+        }
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let typeID = CGImageSourceGetType(source) as String? {
+            if typeID == UTType.heic.identifier { return "heic" }
+            if typeID == UTType.heif.identifier { return "heif" }
         }
         return nil
     }
