@@ -34,28 +34,75 @@ public enum EmojiBundleStore {
         richTextCache.removeAllObjects()
     }
 
-    public static let allNames: [String] = {
-        let dir = Bundle.main.url(forResource: "Emoji", withExtension: nil)
-            ?? Bundle.main.resourceURL?.appendingPathComponent("Emoji")
-        guard let dir,
-              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
-            return []
+    public static let officialCoolapkNames: [String] = filterExistingNames([
+        "[哈哈哈]", "[惊讶]", "[呲牙]", "[流泪]", "[可爱]", "[微笑]", "[呵呵]", "[撇嘴]", "[色]", "[傲慢]",
+        "[疑问]", "[无语]", "[坏笑]", "[鄙视]", "[发怒]", "[爆怒]", "[托腮]", "[吐舌]", "[汗]", "[抠鼻]",
+        "[亲亲]", "[喷血]", "[笑眼]", "[睡]", "[捂嘴笑]", "[再见]", "[可怜]", "[笑哭]", "[强]", "[弱]",
+        "[抱拳]", "[ok]", "[嘿哈]", "[捂脸]", "[机智]", "[耶]", "[我最美]", "[酷]", "[黑线]", "[喷]",
+        "[阴险]", "[难过]", "[委屈]", "[吃瓜]", "[喝酒]", "[噗]", "[微微一笑]", "[欢呼]", "[白眼]", "[耐克嘴]",
+        "[t耐克嘴]", "[害羞]", "[无奈]", "[皱眉]", "[qqdoge]", "[发呆]", "[舒服]", "[懒得理]", "[不开心]", "[挑眉坏笑]",
+        "[害怕]", "[哼唧]", "[挨打]", "[假笑]", "[偷看]", "[喝茶]", "[哦吼吼]", "[掩面笑]", "[表面哭泣]", "[表面开心]",
+        "[滑稽]", "[流汗滑稽]", "[受虐滑稽]", "[cos滑稽]", "[斗鸡眼滑稽]", "[墨镜滑稽]", "[小嘴滑稽]",
+        "[针不戳]", "[列文虎克]", "[真正的音乐]", "[感知不强]", "[给我整一个]", "[yyds]",
+        "[doge]", "[doge笑哭]", "[doge呵斥]", "[doge原谅ta]", "[喵喵]", "[二哈]", "[二哈盯]",
+        "[爱心]", "[心碎]", "[玫瑰]", "[凋谢]", "[菜刀]", "[牛啤]", "[py交易]", "[绿药丸]", "[红药丸]",
+        "[酷安]", "[酷安钓鱼]", "[绿帽]", "[酷安绿帽]", "[火把]",
+        "[夏阁艾迪剑]", "[下次一定]", "[酷安土豆]", "[头条通知书]"
+    ])
+
+    public static let officialNiuniuNames: [String] = filterExistingNames([
+        "[牛牛阿巴]", "[牛牛财奴]", "[牛牛呲牙笑]", "[牛牛大喊]", "[牛牛戴耳机]", "[牛牛点赞]",
+        "[牛牛恶心]", "[牛牛尴尬]", "[牛牛鬼脸]", "[牛牛害怕]", "[牛牛害羞]", "[牛牛挥手]",
+        "[牛牛娇羞]", "[牛牛惊讶]", "[牛牛冷汗]", "[牛牛墨镜]", "[牛牛疲惫]", "[牛牛求饶]",
+        "[牛牛认真脸]", "[牛牛伤心]", "[牛牛生病]", "[牛牛生气]", "[牛牛思考]", "[牛牛微笑]",
+        "[牛牛委屈]", "[牛牛问号脸]", "[牛牛喜欢]", "[牛牛星星眼]", "[牛牛疑惑]", "[牛牛眨眼]",
+        "[牛牛真香]", "[牛牛爆赞]"
+    ])
+
+    public static let officialCoinNames: [String] = filterExistingNames([
+        "[酷币]", "[酷币1分]", "[酷币2分]", "[酷币5分]", "[酷币1毛]", "[酷币2毛]", "[酷币5毛]",
+        "[酷币1块]", "[酷币2块]", "[酷币5块]", "[酷币10块]", "[酷币20块]", "[酷币50块]", "[酷币100块]",
+        "[酷币1$]", "[酷币2$]", "[酷币5$]", "[酷币1€]", "[酷币2€]", "[酷币5€]",
+        "[灰色酷币]", "[绿色酷币]", "[白纹酷币]",
+        "[新酷币]", "[新币1分]", "[新酷币2分]", "[新酷币5分]", "[新酷币1毛]", "[新酷币2毛]", "[新酷币5毛]",
+        "[新酷币1块]", "[新酷币2块]", "[新酷币5块]", "[新酷币10块]", "[新酷币20块]", "[新酷币50块]", "[新酷币100块]",
+        "[新酷币1$]", "[新酷币2$]", "[新酷币5$]", "[新酷币1€]", "[新酷币2€]", "[新酷币5€]"
+    ])
+
+    public static let allNames: [String] = officialCoolapkNames + officialNiuniuNames + officialCoinNames
+
+    private static let officialTokenSet: Set<String> = Set(allNames)
+
+    private static let tokenAliases: [String: String] = [
+        "[点赞]": "[牛牛点赞]",
+        "[爆赞]": "[牛牛爆赞]",
+        "[真香]": "[牛牛真香]",
+        "[阿巴]": "[牛牛阿巴]",
+        "[真不错]": "[针不戳]"
+    ]
+
+    public static func isOfficialEmojiToken(_ name: String) -> Bool {
+        officialTokenSet.contains(name)
+    }
+
+    private static func filterExistingNames(_ names: [String]) -> [String] {
+        names.filter { name in
+            let file = name.hasSuffix(".png") ? String(name.dropLast(4)) : name
+            return Bundle.main.url(forResource: file, withExtension: "png", subdirectory: "Emoji") != nil
+                || Bundle.main.url(forResource: file, withExtension: "png") != nil
         }
-        return files
-            .filter { $0.pathExtension.lowercased() == "png" }
-            .map { $0.deletingPathExtension().lastPathComponent }
-            .sorted()
-    }()
+    }
 
     public static func image(named name: String) -> UIImage? {
-        if let cached = cache.object(forKey: name as NSString) { return cached }
-        let file = name.hasSuffix(".png") ? String(name.dropLast(4)) : name
+        let resolvedName = tokenAliases[name] ?? name
+        if let cached = cache.object(forKey: resolvedName as NSString) { return cached }
+        let file = resolvedName.hasSuffix(".png") ? String(resolvedName.dropLast(4)) : resolvedName
         guard let url = Bundle.main.url(forResource: file, withExtension: "png", subdirectory: "Emoji")
             ?? Bundle.main.url(forResource: file, withExtension: "png"),
             let image = UIImage(contentsOfFile: url.path) else {
             return nil
         }
-        cache.setObject(image, forKey: name as NSString)
+        cache.setObject(image, forKey: resolvedName as NSString)
         return image
     }
 

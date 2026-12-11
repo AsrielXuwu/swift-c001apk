@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(ImageIO)
+import ImageIO
+#endif
 
 public enum API: Sendable {
     private static var client: CoolapkClient { CoolapkClient.shared }
@@ -1651,7 +1654,9 @@ public enum API: Sendable {
     }
 
     public static func postReply(targetID: String, message: String, isReply: Bool = false, pictures: [String] = []) async throws -> String {
-        var form: [String: String] = ["message": message]
+        let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedMessage = (trimmedMessage.isEmpty && !pictures.isEmpty) ? "[图片]" : message
+        var form: [String: String] = ["message": resolvedMessage]
         if !pictures.isEmpty {
             form["pic"] = pictures.joined(separator: ",")
         }
@@ -1691,18 +1696,36 @@ public enum API: Sendable {
         _ = try await client.post("/v6/product/changeFollowStatus", ["id": id, "status": follow ? "1" : "0"])
     }
 
-    public static func uploadImage(data: Data, filename: String) async throws -> String {
-        let json = try await client.upload(
-            path: "/v6/feed/uploadImage?fieldName=picFile&uploadDir=feed",
-            fieldName: "picFile",
+    public static func uploadImage(
+        data: Data,
+        filename: String,
+        mimeType: String = "image/jpeg",
+        resolution: String = ""
+    ) async throws -> String {
+        let resolvedResolution = resolution.isEmpty ? inferImageResolution(from: data) : resolution
+        return try await client.uploadImageToOSS(
+            data: data,
             filename: filename,
-            data: data
+            mimeType: mimeType,
+            resolution: resolvedResolution,
+            bucket: "image",
+            dir: "feed",
+            toUID: "",
+            returnFullURL: true
         )
-        let link = json.data.string
-        guard !link.isEmpty else {
-            throw APIError.message(json.message.string.isEmpty ? "图片上传失败" : json.message.string)
+    }
+
+    private static func inferImageResolution(from data: Data) -> String {
+        #if canImport(ImageIO)
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? Int,
+           let height = props[kCGImagePropertyPixelHeight] as? Int,
+           width > 0, height > 0 {
+            return "\(width)x\(height)"
         }
-        return link
+        #endif
+        return "0x0"
     }
 
     public static func createFeed(
@@ -1720,8 +1743,10 @@ public enum API: Sendable {
             "publish_status": publishStatus
         ]
         if !pictures.isEmpty {
-            form["pics"] = pictures.joined(separator: ",")
-            form["picArr"] = pictures.joined(separator: ",")
+            let joined = pictures.joined(separator: ",")
+            form["pic"] = joined
+            form["pics"] = joined
+            form["picArr"] = joined
         }
         if !subTabID.isEmpty, !subTabData.isEmpty {
             form["tsubid"] = subTabID

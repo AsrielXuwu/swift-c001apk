@@ -22,7 +22,8 @@ public struct ReplyThreadSheet: View {
     @State private var inlineReplyTarget: ReplyItem?
     @State private var inlineReplyText = ""
     @State private var isSendingInlineReply = false
-    @FocusState private var isInlineReplyFocused: Bool
+    @State private var isInlineReplyFocused = false
+    @State private var inlineReplyEditorController = RichEmojiTextEditorController()
     @State private var sheetDetent: PresentationDetent = .medium
     @State private var composerTask: Task<Void, Never>?
     @State private var isDismissingForNavigation = false
@@ -208,6 +209,7 @@ public struct ReplyThreadSheet: View {
         composerTask?.cancel()
         composerTask = nil
         isInlineReplyFocused = false
+        inlineReplyEditorController.resignFocus()
         withAnimation(.easeOut(duration: 0.18)) {
             inlineReplyTarget = nil
             inlineReplyText = ""
@@ -258,13 +260,22 @@ public struct ReplyThreadSheet: View {
             }
 
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("写下回复…", text: $inlineReplyText, axis: .vertical)
-                    .font(.subheadline)
-                    .lineLimit(1...5)
-                    .focused($isInlineReplyFocused)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                RichEmojiTextEditor(
+                    "写下回复…",
+                    text: $inlineReplyText,
+                    isFocused: $isInlineReplyFocused,
+                    controller: inlineReplyEditorController,
+                    textStyle: .subheadline,
+                    minLines: 1,
+                    maxLines: 5
+                )
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .onTapGesture {
+                    inlineReplyEditorController.focus()
+                }
 
                 Button {
                     Task { await sendInlineReply(to: target) }

@@ -26,6 +26,7 @@ public struct EmojiPickerView: View {
         "❤️", "🧡", "💛", "💚", "💙", "💜", "💔", "🔥",
         "✨", "🎉", "🎊", "💯", "💢", "💥", "💫", "💦"
     ]
+    private static let unicodeEmojiSet = Set(unicodeEmojis)
 
     public let width: CGFloat?
     public let height: CGFloat
@@ -60,15 +61,13 @@ public struct EmojiPickerView: View {
         }
         switch selectedCategory {
         case .recent:
-            return recentItems.isEmpty ? all : recentItems
+            return recentItems.isEmpty ? EmojiBundleStore.officialCoolapkNames : recentItems
         case .coolapk:
-            return all.filter { name in
-                !name.hasPrefix("[牛牛") && !name.hasPrefix("[酷币") && !name.hasPrefix("[新酷币")
-            }
+            return EmojiBundleStore.officialCoolapkNames
         case .niuniu:
-            return all.filter { $0.hasPrefix("[牛牛") }
+            return EmojiBundleStore.officialNiuniuNames
         case .coin:
-            return all.filter { $0.hasPrefix("[酷币") || $0.hasPrefix("[新酷币") }
+            return EmojiBundleStore.officialCoinNames
         case .unicode:
             return Self.unicodeEmojis
         }
@@ -175,6 +174,9 @@ public struct EmojiPickerView: View {
     }
 
     private func recordRecent(_ item: String) {
+        guard EmojiBundleStore.isOfficialEmojiToken(item) || Self.unicodeEmojiSet.contains(item) else {
+            return
+        }
         var next = recentItems.filter { $0 != item }
         next.insert(item, at: 0)
         if next.count > Self.maxRecentCount {
@@ -185,7 +187,13 @@ public struct EmojiPickerView: View {
     }
 
     private static func loadRecentItems() -> [String] {
-        (UserDefaults.standard.stringArray(forKey: recentStorageKey) ?? [])
-            .filter { !$0.isEmpty }
+        let raw = UserDefaults.standard.stringArray(forKey: recentStorageKey) ?? []
+        let filtered = raw.filter {
+            !$0.isEmpty && (EmojiBundleStore.isOfficialEmojiToken($0) || unicodeEmojiSet.contains($0))
+        }
+        if filtered != raw {
+            UserDefaults.standard.set(filtered, forKey: recentStorageKey)
+        }
+        return filtered
     }
 }
