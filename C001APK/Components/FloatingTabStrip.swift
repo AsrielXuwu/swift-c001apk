@@ -100,6 +100,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
     public let maxExpandedHeight: CGFloat
     public let availableFocusAbove: CGFloat?
     public let availableFocusBelow: CGFloat?
+    public let verticalRatio: Double
     public var onSelect: (Item) -> Void
     public var onReselect: ((Item) -> Void)?
     public var onFocusChanged: ((Bool) -> Void)?
@@ -114,6 +115,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         maxExpandedHeight: CGFloat = 520,
         availableFocusAbove: CGFloat? = nil,
         availableFocusBelow: CGFloat? = nil,
+        verticalRatio: Double = 0.0,
         onSelect: @escaping (Item) -> Void,
         onReselect: ((Item) -> Void)? = nil,
         onFocusChanged: ((Bool) -> Void)? = nil,
@@ -127,6 +129,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         self.maxExpandedHeight = maxExpandedHeight
         self.availableFocusAbove = availableFocusAbove
         self.availableFocusBelow = availableFocusBelow
+        self.verticalRatio = verticalRatio
         self.onSelect = onSelect
         self.onReselect = onReselect
         self.onFocusChanged = onFocusChanged
@@ -151,6 +154,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         view.maxExpandedHeight = maxExpandedHeight
         view.availableFocusAbove = availableFocusAbove
         view.availableFocusBelow = availableFocusBelow
+        view.verticalRatio = verticalRatio
         context.coordinator.attach(to: view)
         syncCoordinator(context.coordinator)
         let titles = items.map(titleProvider)
@@ -165,6 +169,7 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         uiView.maxExpandedHeight = maxExpandedHeight
         uiView.availableFocusAbove = availableFocusAbove
         uiView.availableFocusBelow = availableFocusBelow
+        uiView.verticalRatio = verticalRatio
         let titles = items.map(titleProvider)
         let ids = items.map(\.id).map { AnyHashable($0) }
         uiView.configure(itemIDs: ids, titles: titles, selectedIndex: selectedIndex, animated: true)
@@ -671,6 +676,13 @@ public final class WheelHostView: UIView {
     var maxExpandedHeight: CGFloat = 520
     var availableFocusAbove: CGFloat?
     var availableFocusBelow: CGFloat?
+    var verticalRatio: Double = 0.0 {
+        didSet {
+            if abs(oldValue - verticalRatio) > 0.001 {
+                setNeedsLayout()
+            }
+        }
+    }
 
     var onEdgeStateSync: ((Bool) -> Void)?
     var onFocusForcedReset: (() -> Void)?
@@ -709,12 +721,20 @@ public final class WheelHostView: UIView {
         return max(30, min(46, usableSpan / CGFloat(itemCount - 1)))
     }
 
+    private func restingFocalY(for height: CGFloat) -> CGFloat {
+        let defaultMidY = height * 0.5
+        let clampedRatio = CGFloat(min(1.0, max(0.0, verticalRatio)))
+        let topAnchorY = min(defaultMidY, 44)
+        return defaultMidY * (1 - clampedRatio) + topAnchorY * clampedRatio
+    }
+
     private var expandedFirstCenterY: CGFloat {
         guard itemCount > 0 else { return bounds.midY }
         let span = CGFloat(max(0, itemCount - 1)) * expandedStep
         let minTopY: CGFloat = -(availableFocusAbove ?? max(0, maxExpandedHeight - bounds.height)) + 22
         let maxBottomY: CGFloat = bounds.height + (availableFocusBelow ?? 0) - 22
-        let desiredBottomY = max(bounds.height - 22, bounds.midY + span * 0.5)
+        let desiredCenterY = restingFocalY(for: bounds.height)
+        let desiredBottomY = desiredCenterY + span * 0.5
         let clampedBottomY = min(maxBottomY, max(minTopY + span, desiredBottomY))
         return clampedBottomY - span
     }
@@ -792,35 +812,27 @@ public final class WheelHostView: UIView {
     public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if isEdgeMinimized && !isDialFocused {
             let pillFrameInHost = edgeIndicatorView.convert(
-                CGRect(x: 4, y: 3, width: 16, height: 100),
+                CGRect(x: -8, y: -2, width: 28, height: 110),
                 to: self
             )
             return pillFrameInHost.contains(point)
         }
 
-        var visibleTickMinY: CGFloat = .greatestFiniteMagnitude
-        var visibleTickMaxY: CGFloat = -.greatestFiniteMagnitude
+        var unionRect = CGRect.null
         for itemView in itemViews where !itemView.isHidden && itemView.alpha >= 0.04 {
-            let rect = itemView.visualHitRect(in: self)
-            if rect.contains(point) {
-                return true
-            }
-            visibleTickMinY = min(visibleTickMinY, rect.minY)
-            visibleTickMaxY = max(visibleTickMaxY, rect.maxY)
+            unionRect = unionRect.union(itemView.visualHitRect(in: self))
         }
+        guard !unionRect.isNull else { return false }
 
-        if visibleTickMinY < visibleTickMaxY {
-            let tickRailRect = CGRect(
-                x: bounds.width - 14,
-                y: visibleTickMinY,
-                width: 18,
-                height: visibleTickMaxY - visibleTickMinY
-            )
-            if tickRailRect.contains(point) {
-                return true
-            }
-        }
-        return false
+        let minX = min(bounds.width - 20, unionRect.minX) - 2
+        let maxX = bounds.width + 8
+        let continuousHitRect = CGRect(
+            x: minX,
+            y: unionRect.minY - 2,
+            width: max(22, maxX - minX),
+            height: unionRect.height + 4
+        )
+        return continuousHitRect.contains(point)
     }
 
     func stopAnimations() {
@@ -897,15 +909,16 @@ public final class WheelHostView: UIView {
         super.layoutSubviews()
         scrollView.frame = bounds
 
+        let focalY = restingFocalY(for: bounds.height)
         let savedStageTransform = stageView.transform
         stageView.transform = .identity
         stageView.frame = bounds
-        centerPointerDot.frame = CGRect(x: bounds.width - 4.5, y: bounds.midY - 2.25, width: 4.5, height: 4.5)
+        centerPointerDot.frame = CGRect(x: bounds.width - 4.5, y: focalY - 2.25, width: 4.5, height: 4.5)
         stageView.transform = savedStageTransform
 
         let savedEdgeTransform = edgeIndicatorView.transform
         edgeIndicatorView.transform = .identity
-        edgeIndicatorView.frame = CGRect(x: bounds.width + 12 - 18, y: bounds.midY - 53, width: 18, height: 106)
+        edgeIndicatorView.frame = CGRect(x: bounds.width + 12 - 18, y: focalY - 53, width: 18, height: 106)
         edgeTopTick.frame = CGRect(x: 14.75, y: 6, width: 2.5, height: 10)
         edgeMainPill.frame = CGRect(x: 14, y: 21, width: 4, height: 64)
         edgeBottomTick.frame = CGRect(x: 14.75, y: 90, width: 2.5, height: 10)
@@ -1126,9 +1139,10 @@ public final class WheelHostView: UIView {
         guard width > 1, height > 1 else { return }
 
         let f = max(0, min(1, focusProgress))
-        let midY = height * 0.5
+        let midY = restingFocalY(for: height)
         let itemWidth = max(60, width - 8)
-        let fadeHorizon = max(2.35, midY / scrollStep + 0.15)
+        let upperHorizon = max(1.35, midY / scrollStep + 0.20)
+        let lowerHorizon = max(2.35, (height - midY) / scrollStep + 0.15)
         let activeFocusIdx = CGFloat(focusedPreviewIndex ?? committedIndex)
 
         let restingNormal = UIColor.label.resolvedColor(with: traitCollection).withAlphaComponent(0.84)
@@ -1139,8 +1153,9 @@ public final class WheelHostView: UIView {
         for (idx, itemView) in itemViews.enumerated() {
             let dist = CGFloat(idx) - continuousIndex
             let absDist = abs(dist)
+            let horizon = dist < 0 ? upperHorizon : lowerHorizon
 
-            if f <= 0.005 && absDist > fadeHorizon {
+            if f <= 0.005 && absDist > horizon {
                 itemView.isHidden = true
                 continue
             }
@@ -1153,10 +1168,10 @@ public final class WheelHostView: UIView {
             let compactAlpha: CGFloat
             if absDist <= 0.42 {
                 compactAlpha = 1.0
-            } else if absDist >= fadeHorizon {
+            } else if absDist >= horizon {
                 compactAlpha = 0
             } else {
-                let normalized = (absDist - 0.42) / (fadeHorizon - 0.42)
+                let normalized = (absDist - 0.42) / max(0.01, horizon - 0.42)
                 compactAlpha = max(0, pow(1.0 - normalized, 1.38))
             }
 
@@ -1202,8 +1217,8 @@ public final class WheelHostView: UIView {
             return
         }
 
-        let minStep = max(0, Int(floor((continuousIndex - fadeHorizon) * 4.0)))
-        let maxStep = min((itemCount - 1) * 4, Int(ceil((continuousIndex + fadeHorizon) * 4.0)))
+        let minStep = max(0, Int(floor((continuousIndex - upperHorizon) * 4.0)))
+        let maxStep = min((itemCount - 1) * 4, Int(ceil((continuousIndex + lowerHorizon) * 4.0)))
         var tickCursor = 0
 
         if minStep <= maxStep {
@@ -1212,14 +1227,15 @@ public final class WheelHostView: UIView {
                 let stepPos = CGFloat(q) * 0.25
                 let dist = stepPos - continuousIndex
                 let absDist = abs(dist)
-                guard absDist <= fadeHorizon else { continue }
+                let horizon = dist < 0 ? upperHorizon : lowerHorizon
+                guard absDist <= horizon else { continue }
 
                 let tickView = minorTickViews[tickCursor]
                 tickCursor += 1
                 tickView.isHidden = false
 
                 let y = midY + dist * scrollStep
-                let normalized = min(1, absDist / fadeHorizon)
+                let normalized = min(1, absDist / horizon)
                 let edgeAlpha = max(0, 1.0 - normalized) * minorVisibility
                 tickView.frame = CGRect(x: itemWidth - 5, y: y - 0.6, width: 5, height: 1.2)
                 tickView.backgroundColor = restingTick.withAlphaComponent(0.38 * edgeAlpha)
@@ -1371,6 +1387,7 @@ public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.
     public let maxExpandedHeight: CGFloat
     public let availableFocusAbove: CGFloat?
     public let availableFocusBelow: CGFloat?
+    public let verticalRatio: Double
     public var onSelect: (Item) -> Void
     public var onReselect: ((Item) -> Void)?
     public var onFocusChanged: ((Bool) -> Void)?
@@ -1385,6 +1402,7 @@ public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.
         maxExpandedHeight: CGFloat = 520,
         availableFocusAbove: CGFloat? = nil,
         availableFocusBelow: CGFloat? = nil,
+        verticalRatio: Double = 0.0,
         onSelect: @escaping (Item) -> Void,
         onReselect: ((Item) -> Void)? = nil,
         onFocusChanged: ((Bool) -> Void)? = nil,
@@ -1398,6 +1416,7 @@ public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.
         self.maxExpandedHeight = maxExpandedHeight
         self.availableFocusAbove = availableFocusAbove
         self.availableFocusBelow = availableFocusBelow
+        self.verticalRatio = verticalRatio
         self.onSelect = onSelect
         self.onReselect = onReselect
         self.onFocusChanged = onFocusChanged
@@ -1419,6 +1438,7 @@ public struct CategoryWheelDock<Item: Identifiable & Hashable>: View where Item.
             maxExpandedHeight: maxExpandedHeight,
             availableFocusAbove: availableFocusAbove,
             availableFocusBelow: availableFocusBelow,
+            verticalRatio: verticalRatio,
             onSelect: onSelect,
             onReselect: onReselect,
             onFocusChanged: onFocusChanged,
@@ -1494,6 +1514,7 @@ private struct BottomCategoryWheelModifier<Item: Identifiable & Hashable>: ViewM
                             maxExpandedHeight: containerHeight,
                             availableFocusAbove: focusBounds.above,
                             availableFocusBelow: focusBounds.below,
+                            verticalRatio: verticalOffsetRatio,
                             onSelect: onSelect,
                             onReselect: onReselect,
                             onFocusChanged: { focused in

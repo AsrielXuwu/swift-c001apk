@@ -340,10 +340,10 @@ public struct AppItem: Identifiable, Hashable, Sendable {
     public init(json: JSON) {
         id = [
             json.targetId.identifier,
-            json.target_id.identifier,
             json.id.identifier,
             json.entityId.identifier,
-            json.aid.identifier
+            json.aid.identifier,
+            json.target_id.identifier
         ].first { !$0.isEmpty && $0 != "0" } ?? ""
         title = json.title.string.isEmpty ? json.shorttitle.string : json.title.string
         subtitle = json.shorttitle.string.isEmpty ? json.subtitle.string : json.shorttitle.string
@@ -709,10 +709,10 @@ public struct ProductItem: Identifiable, Hashable, Sendable {
     public init(json: JSON) {
         id = [
             json.targetId.identifier,
-            json.target_id.identifier,
             json.id.identifier,
             json.entityId.identifier,
-            json.product_id.identifier
+            json.product_id.identifier,
+            json.target_id.identifier
         ].first { !$0.isEmpty && $0 != "0" } ?? ""
         title = json.title.string
         subtitle = json.sub_title.string.isEmpty ? json.description.string : json.sub_title.string
@@ -1611,6 +1611,25 @@ public struct TopicRecommendationConfig: Hashable, Sendable, Codable {
     public init(recommended: [String] = [], rules: [TopicRecommendationRule] = []) {
         self.recommended = recommended
         self.rules = rules
+    }
+}
+
+public struct SecondHandAgreementInfo: Hashable, Sendable {
+    public let title: String
+    public let content: String
+    public let url: String
+    public let isAgreed: Bool
+
+    public init(
+        title: String = "二手交易协议",
+        content: String = "",
+        url: String = "https://www.coolapk.com",
+        isAgreed: Bool = false
+    ) {
+        self.title = title
+        self.content = content
+        self.url = url
+        self.isAgreed = isAgreed
     }
 }
 

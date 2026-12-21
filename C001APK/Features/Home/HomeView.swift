@@ -461,6 +461,7 @@ public struct HomeView: View {
             maxExpandedHeight: homeContainerHeight,
             availableFocusAbove: focusAbove,
             availableFocusBelow: focusBelow,
+            verticalRatio: wheelVerticalOffsetRatio,
             onSelect: { seg in
                 withAnimation(.snappy(duration: 0.24)) {
                     followViewModel.segment = seg
@@ -499,6 +500,7 @@ public struct HomeView: View {
             maxExpandedHeight: homeContainerHeight,
             availableFocusAbove: focusAbove,
             availableFocusBelow: focusBelow,
+            verticalRatio: wheelVerticalOffsetRatio,
             onSelect: { item in
                 fabState.expandForScrollToTop(pageID: HomeDisplayTab.builtin(tab).id)
                 Task { await viewModel.selectSubCategory(item, for: tab, appState: appState) }

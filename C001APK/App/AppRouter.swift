@@ -632,9 +632,20 @@ public enum ComposeContextResolver: Sendable {
             || allTabs.contains(where: { isRatingTab(title: $0.title, url: $0.url) })
             || preferredKind == .rating
 
+        let resolvedTopicID: String = {
+            if resolvedTag == baseTag,
+               let tid = topic?.id.trimmingCharacters(in: .whitespacesAndNewlines),
+               !tid.isEmpty,
+               !tid.hasPrefix("topic-"),
+               tid.allSatisfy(\.isNumber) {
+                return tid
+            }
+            return resolvedTag
+        }()
+
         return ComposeTargetContext(
             kind: resolvedTag.isEmpty ? nil : .tag,
-            id: resolvedTag,
+            id: resolvedTopicID,
             title: resolvedTag,
             logo: topic?.logo ?? "",
             allowRating: canRate,

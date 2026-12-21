@@ -138,6 +138,9 @@ public final class ComposeViewModel {
     public var secondHandProducts: [SecondHandCategoryItem] = []
     public var selectedSecondHandBrandID = ""
     public var isLoadingSecondHand = false
+    public var showErshouAgreementPrompt = false
+    public var ershouAgreementInfo: SecondHandAgreementInfo?
+    public var isAcceptingErshouAgreement = false
 
     // Extras (goods / dyh / topic recommendations)
     public var selectedGoodsURL = ""
@@ -699,7 +702,21 @@ public final class ComposeViewModel {
             switch mode {
             case .newFeed, .contextualFeed:
                 let resolvedTargetType = targetKind?.rawValue ?? ""
-                let resolvedTargetID = targetKind != nil ? targetID.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                var resolvedTargetID = targetKind != nil ? targetID.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                if targetKind == .tag {
+                    let cleanTagTitle = TopicItem.cleanTitle(targetTitle.isEmpty ? resolvedTargetID : targetTitle)
+                    if resolvedTargetID.isEmpty || !resolvedTargetID.allSatisfy(\.isNumber) {
+                        let lookupTitle = cleanTagTitle.isEmpty ? resolvedTargetID : cleanTagTitle
+                        if !lookupTitle.isEmpty,
+                           let fetchedTopic = try? await API.topicDetail(tag: lookupTitle),
+                           !fetchedTopic.id.isEmpty,
+                           !fetchedTopic.id.hasPrefix("topic-"),
+                           fetchedTopic.id.allSatisfy(\.isNumber) {
+                            resolvedTargetID = fetchedTopic.id
+                            targetID = fetchedTopic.id
+                        }
+                    }
+                }
 
                 switch publishKind {
                 case .article:
@@ -849,6 +866,11 @@ public final class ComposeViewModel {
             return true
         } catch {
             if let apiError = error as? APIError, case let .message(msg) = apiError {
+                if mode.isNewFeed && publishKind == .ershou && (msg.contains("二手交易协议") || msg.contains("交易协议")) {
+                    ershouAgreementInfo = (try? await API.fetchSecondHandAgreement()) ?? SecondHandAgreementInfo()
+                    showErshouAgreementPrompt = true
+                    return false
+                }
                 appState.showToast(msg)
                 return false
             }
@@ -858,5 +880,20 @@ public final class ComposeViewModel {
             }
             return false
         }
+    }
+
+    public func confirmErshouAgreementAndSubmit(mode: ComposeMode, appState: AppState) async -> Bool {
+        guard !isAcceptingErshouAgreement else { return false }
+        isAcceptingErshouAgreement = true
+        do {
+            try await API.acceptSecondHandAgreement()
+        } catch {
+            isAcceptingErshouAgreement = false
+            appState.showToast(error.localizedDescription)
+            return false
+        }
+        isAcceptingErshouAgreement = false
+        showErshouAgreementPrompt = false
+        return await submit(mode: mode, appState: appState)
     }
 }

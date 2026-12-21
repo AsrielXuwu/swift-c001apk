@@ -336,6 +336,11 @@ final class JSONAndAPITests: XCTestCase {
         { "id": 99999, "targetId": 4599, "title": "酷安", "entityType": "apk" }
         """.utf8))
         XCTAssertEqual(AppItem(json: apkJSON).id, "4599")
+
+        let realApkDetailJSON = try JSON(data: Data("""
+        { "id": 4599, "entityId": 4599, "target_id": "1000004599", "title": "酷安", "entityType": "apk" }
+        """.utf8))
+        XCTAssertEqual(AppItem(json: realApkDetailJSON).id, "4599")
     }
 
     func testGoodsURLNormalizationProductCategoryAndErshouFormValidation() throws {

@@ -2322,6 +2322,48 @@ public enum API: Sendable {
         return parseSecondHandProducts(from: json.data.array)
     }
 
+    public static func fetchSecondHandAgreement() async throws -> SecondHandAgreementInfo {
+        let json = try await client.get("/v6/erShou/agreement")
+        let data = json.data
+        let rawTitle = [data.title.string, data.name.string]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? "酷安二手交易协议"
+        let rawBody = [
+            data.content.string,
+            data.agreement.string,
+            data.text.string,
+            data.description.string,
+            data.message.string,
+            json.message.string
+        ]
+        .map { FeedHTMLParser.plainText($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        .first { !$0.isEmpty }
+            ?? "发布二手闲置信息前，需阅读并同意酷安二手交易协议：请如实描述商品成色、配件、维修及瑕疵情况，遵守平台交易规范与法律法规，严禁发布违禁或虚假交易信息。"
+        let rawURL = coolapkNormalizedGoodsURL([data.url.string, data.agreement_url.string].first { !$0.isEmpty } ?? "")
+        let agreed = data.is_agree.bool
+            || data.is_agree.int > 0
+            || data.isAgreed.bool
+            || data.isAgreed.int > 0
+            || data.agree.int > 0
+        return SecondHandAgreementInfo(
+            title: rawTitle,
+            content: rawBody,
+            url: rawURL.isEmpty ? "https://www.coolapk.com" : rawURL,
+            isAgreed: agreed
+        )
+    }
+
+    public static func acceptSecondHandAgreement() async throws {
+        do {
+            let json = try await client.post("/v6/erShou/agreement", ["agree": "1"])
+            try assertMutationSucceeded(json, fallbackMessage: "同意二手交易协议失败")
+        } catch let err as APIError {
+            if case .captchaRequired = err { throw err }
+            let retryJSON = try await client.post("/v6/erShou/agreement", [:])
+            try assertMutationSucceeded(retryJSON, fallbackMessage: "同意二手交易协议失败")
+        }
+    }
+
     public static func parseSecondHandProducts(from rawItems: [JSON]) -> [SecondHandCategoryItem] {
         let expanded = expandListEntities(from: rawItems)
         var result: [SecondHandCategoryItem] = []

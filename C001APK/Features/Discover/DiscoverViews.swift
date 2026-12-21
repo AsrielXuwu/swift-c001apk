@@ -1125,17 +1125,19 @@ public struct ProductDetailView: View {
             .onAppear {
                 if product == nil, let cached = appState.cachedProductDetail(id: productID) {
                     product = cached
-                    if !cached.tabs.isEmpty { apiTabs = cached.tabs }
-                    let choices = resolvedChoices(from: cached.tabs)
-                    if let initialID = preferredInitialTabID(from: choices) {
-                        activeTabID = initialID
-                        scrolledTabID = initialID
-                        pagerAligner.expectInitialTab(initialID, firstTabID: choices.first?.id)
-                        headerScroll.activateInitialTab(initialID, replacingPlaceholder: true)
-                    } else {
-                        headerScroll.activateInitialTab(activeTabID, replacingPlaceholder: true)
+                    if !cached.tabs.isEmpty {
+                        apiTabs = cached.tabs
+                        let choices = resolvedChoices(from: cached.tabs)
+                        if let initialID = preferredInitialTabID(from: choices) {
+                            activeTabID = initialID
+                            scrolledTabID = initialID
+                            pagerAligner.expectInitialTab(initialID, firstTabID: choices.first?.id)
+                            headerScroll.activateInitialTab(initialID, replacingPlaceholder: true)
+                        } else {
+                            headerScroll.activateInitialTab(activeTabID, replacingPlaceholder: true)
+                        }
+                        didResolveProductTabs = true
                     }
-                    didResolveProductTabs = true
                 }
             }
             .task(id: productID) {
