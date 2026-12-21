@@ -206,30 +206,32 @@ public struct TopicDetailView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                FloatingPublishButton(accessibilityLabel: "在话题中发布") {
-                    if appState.accounts.isLoggedIn {
-                        let currentTopic = topic ?? appState.cachedTopicDetail(tag: tag)
-                        appState.composeMode = .contextualFeed(
-                            ComposeContextResolver.forTopic(
-                                tag: tag,
-                                topic: currentTopic,
-                                activeTab: selectedTabItem,
-                                allTabs: activeTabs
+                if !appState.settings.hideHomePublishButton {
+                    FloatingPublishButton(accessibilityLabel: "在话题中发布") {
+                        if appState.accounts.isLoggedIn {
+                            let currentTopic = topic ?? appState.cachedTopicDetail(tag: tag)
+                            appState.composeMode = .contextualFeed(
+                                ComposeContextResolver.forTopic(
+                                    tag: tag,
+                                    topic: currentTopic,
+                                    activeTab: selectedTabItem,
+                                    allTabs: activeTabs
+                                )
                             )
-                        )
-                    } else {
-                        appState.showLoginSheet = true
+                        } else {
+                            appState.showLoginSheet = true
+                        }
                     }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
                 }
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
             }
             .bottomCategoryWheel(
                 items: activeTabs,
                 selection: selectedTabItem,
                 titleProvider: \.title,
                 isEdgeMinimized: headerScroll.isWheelEdgeMinimized,
-                bottomInset: 70,
+                bottomInset: appState.settings.hideHomePublishButton ? 12 : 70,
                 onSelect: { option in
                     pagerAligner.clear()
                     activeTabID = option.id
@@ -985,31 +987,33 @@ public struct ProductDetailView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                FloatingPublishButton(accessibilityLabel: "在数码设备页发布") {
-                    if appState.accounts.isLoggedIn {
-                        let currentProduct = product ?? appState.cachedProductDetail(id: productID)
-                        appState.composeMode = .contextualFeed(
-                            ComposeContextResolver.forProduct(
-                                productID: productID,
-                                initialTitle: initialTitle,
-                                product: currentProduct,
-                                selectedChipTitle: selectedChip.title,
-                                selectedChipID: selectedChip.id
+                if !appState.settings.hideHomePublishButton {
+                    FloatingPublishButton(accessibilityLabel: "在数码设备页发布") {
+                        if appState.accounts.isLoggedIn {
+                            let currentProduct = product ?? appState.cachedProductDetail(id: productID)
+                            appState.composeMode = .contextualFeed(
+                                ComposeContextResolver.forProduct(
+                                    productID: productID,
+                                    initialTitle: initialTitle,
+                                    product: currentProduct,
+                                    selectedChipTitle: selectedChip.title,
+                                    selectedChipID: selectedChip.id
+                                )
                             )
-                        )
-                    } else {
-                        appState.showLoginSheet = true
+                        } else {
+                            appState.showLoginSheet = true
+                        }
                     }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
                 }
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
             }
             .bottomCategoryWheel(
                 items: activeChips,
                 selection: selectedChip,
                 titleProvider: \.title,
                 isEdgeMinimized: headerScroll.isWheelEdgeMinimized,
-                bottomInset: 70,
+                bottomInset: appState.settings.hideHomePublishButton ? 12 : 70,
                 onSelect: { chip in
                     pagerAligner.clear()
                     activeTabID = chip.id
@@ -1970,22 +1974,24 @@ public struct AppDetailView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                FloatingPublishButton(accessibilityLabel: "发布应用评价") {
-                    if appState.accounts.isLoggedIn {
-                        let currentApp = app ?? appState.cachedAppDetail(id: appID)
-                        appState.composeMode = .contextualFeed(
-                            ComposeContextResolver.forApp(
-                                appID: effectiveCommentAppID,
-                                initialTitle: initialTitle,
-                                app: currentApp
+                if !appState.settings.hideHomePublishButton {
+                    FloatingPublishButton(accessibilityLabel: "发布应用评价") {
+                        if appState.accounts.isLoggedIn {
+                            let currentApp = app ?? appState.cachedAppDetail(id: appID)
+                            appState.composeMode = .contextualFeed(
+                                ComposeContextResolver.forApp(
+                                    appID: effectiveCommentAppID,
+                                    initialTitle: initialTitle,
+                                    app: currentApp
+                                )
                             )
-                        )
-                    } else {
-                        appState.showLoginSheet = true
+                        } else {
+                            appState.showLoginSheet = true
+                        }
                     }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
                 }
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
             }
             .onAppear {
                 if app == nil, let cached = appState.cachedAppDetail(id: appID) {
@@ -2258,22 +2264,24 @@ public struct DyhDetailView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                FloatingPublishButton(accessibilityLabel: "发布到看看号") {
-                    if appState.accounts.isLoggedIn {
-                        let currentDyh = dyh ?? appState.cachedDyhDetail(id: dyhID)
-                        appState.composeMode = .contextualFeed(
-                            ComposeContextResolver.forDyh(
-                                dyhID: dyhID,
-                                initialTitle: initialTitle,
-                                dyh: currentDyh
+                if !appState.settings.hideHomePublishButton {
+                    FloatingPublishButton(accessibilityLabel: "发布到看看号") {
+                        if appState.accounts.isLoggedIn {
+                            let currentDyh = dyh ?? appState.cachedDyhDetail(id: dyhID)
+                            appState.composeMode = .contextualFeed(
+                                ComposeContextResolver.forDyh(
+                                    dyhID: dyhID,
+                                    initialTitle: initialTitle,
+                                    dyh: currentDyh
+                                )
                             )
-                        )
-                    } else {
-                        appState.showLoginSheet = true
+                        } else {
+                            appState.showLoginSheet = true
+                        }
                     }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
                 }
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
             }
             .onAppear {
                 if dyh == nil, let cached = appState.cachedDyhDetail(id: dyhID) {
@@ -3825,24 +3833,26 @@ public struct PageFeedView: View {
             }
             .animation(.snappy(duration: 0.24), value: !currentSortOptions.isEmpty)
             .overlay(alignment: .bottomTrailing) {
-                FloatingPublishButton(accessibilityLabel: "在该板块发布") {
-                    if appState.accounts.isLoggedIn {
-                        if let ctx = ComposeContextResolver.forPage(
-                            link: link,
-                            pageTitle: title,
-                            activeTab: subTabs.isEmpty ? nil : activeTab,
-                            metadata: pageMetadataByTab[activeTabKey] ?? pageMetadataByTab[link]
-                        ) {
-                            appState.composeMode = .contextualFeed(ctx)
+                if !appState.settings.hideHomePublishButton {
+                    FloatingPublishButton(accessibilityLabel: "在该板块发布") {
+                        if appState.accounts.isLoggedIn {
+                            if let ctx = ComposeContextResolver.forPage(
+                                link: link,
+                                pageTitle: title,
+                                activeTab: subTabs.isEmpty ? nil : activeTab,
+                                metadata: pageMetadataByTab[activeTabKey] ?? pageMetadataByTab[link]
+                            ) {
+                                appState.composeMode = .contextualFeed(ctx)
+                            } else {
+                                appState.composeMode = .newFeed
+                            }
                         } else {
-                            appState.composeMode = .newFeed
+                            appState.showLoginSheet = true
                         }
-                    } else {
-                        appState.showLoginSheet = true
                     }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
                 }
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
             }
             .sheet(isPresented: $showConfigCompareSheet) {
                 ProductCompareSheet(
@@ -4368,17 +4378,19 @@ public struct CoolPicView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                FloatingPublishButton(accessibilityLabel: "发布酷图") {
-                    if appState.accounts.isLoggedIn {
-                        appState.composeMode = .contextualFeed(
-                            ComposeContextResolver.forCoolPic(tag: initialTag)
-                        )
-                    } else {
-                        appState.showLoginSheet = true
+                if !appState.settings.hideHomePublishButton {
+                    FloatingPublishButton(accessibilityLabel: "发布酷图") {
+                        if appState.accounts.isLoggedIn {
+                            appState.composeMode = .contextualFeed(
+                                ComposeContextResolver.forCoolPic(tag: initialTag)
+                            )
+                        } else {
+                            appState.showLoginSheet = true
+                        }
                     }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
                 }
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
             }
             .onChange(of: scrolledSort) { _, newValue in
                 if let newValue, newValue != sortType {

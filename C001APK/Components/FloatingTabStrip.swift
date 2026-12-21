@@ -1433,7 +1433,7 @@ public struct FloatingPublishButton: View {
         } label: {
             Image(systemName: "square.and.pencil")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(.tint)
                 .frame(width: 48, height: 48)
                 .contentShape(Circle())
                 .glassEffect(.regular.interactive(), in: .circle)

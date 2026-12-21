@@ -73,9 +73,15 @@ public struct ComposeSheet: View {
     @State private var showErshouPickerPopover = false
     @State private var keyboardOverlapHeight: CGFloat = 0
     @State private var isInputFocused = false
+    @FocusState private var isArticleTitleFocused: Bool
     @State private var activeArticleBlockID: UUID?
     @State private var isExpandedFullScreen = false
+    @State private var measuredScrollContentHeight: CGFloat = 140
     @State private var editorController = RichEmojiTextEditorController()
+
+    private var themeColor: Color {
+        appState.settings.accentColor
+    }
 
     public init(mode: ComposeMode, onDismiss: (() -> Void)? = nil) {
         self.mode = mode
@@ -91,6 +97,7 @@ public struct ComposeSheet: View {
         showDyhPickerPopover = false
         showErshouPickerPopover = false
         isInputFocused = false
+        isArticleTitleFocused = false
         editorController.resignFocus()
         for block in viewModel.articleBlocks {
             block.controller.resignFocus()
@@ -147,9 +154,23 @@ public struct ComposeSheet: View {
 
     public var body: some View {
         composeRootContainer
+            .tint(themeColor)
             .onAppear {
                 viewModel.applyInitialContext(from: mode)
-                if viewModel.publishKind != .article {
+                if !isQuickReply && viewModel.publishKind == .article {
+                    isInputFocused = false
+                    isArticleTitleFocused = true
+                } else {
+                    isInputFocused = true
+                }
+            }
+            .onChange(of: viewModel.publishKind) { _, nextKind in
+                guard !isQuickReply else { return }
+                if nextKind == .article {
+                    isInputFocused = false
+                    isArticleTitleFocused = true
+                } else {
+                    isArticleTitleFocused = false
                     isInputFocused = true
                 }
             }
@@ -165,6 +186,11 @@ public struct ComposeSheet: View {
                 }
             }
             .onChange(of: isInputFocused) { _, focused in
+                if focused {
+                    dismissAuxiliaryPopovers()
+                }
+            }
+            .onChange(of: isArticleTitleFocused) { _, focused in
                 if focused {
                     dismissAuxiliaryPopovers()
                 }
@@ -228,25 +254,25 @@ public struct ComposeSheet: View {
     }
 
     private var composeMainGlassCard: some View {
-        VStack(spacing: 10) {
+        let compactHeight = min(max(measuredScrollContentHeight, 104), maxCompactContentHeight)
+        return VStack(spacing: 10) {
             cardHeader
             if !isQuickReply {
                 composeContextHeaderRow
             }
-            if isExpandedFullScreen {
-                ScrollView {
-                    composeScrollableFields
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    composeScrollableFields
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .frame(maxHeight: maxCompactContentHeight)
-                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                composeScrollableFields
+                    .onGeometryChange(for: CGFloat.self) { geo in
+                        geo.size.height
+                    } action: { _, newHeight in
+                        if newHeight > 1, abs(measuredScrollContentHeight - newHeight) > 0.5 {
+                            measuredScrollContentHeight = newHeight
+                        }
+                    }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .frame(height: isExpandedFullScreen ? nil : compactHeight)
+            .frame(maxWidth: .infinity, maxHeight: isExpandedFullScreen ? .infinity : maxCompactContentHeight, alignment: .top)
             if !isQuickReply {
                 recommendedTopicBar
             }
@@ -360,7 +386,7 @@ public struct ComposeSheet: View {
                         .frame(width: 38, height: 38)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: .circle)
-                        .foregroundStyle(isExpandedFullScreen ? Color.accentColor : Color.primary)
+                        .foregroundStyle(isExpandedFullScreen ? themeColor : Color.primary)
                 }
                 .buttonStyle(.plain)
                 .contentShape(Circle())
@@ -395,9 +421,9 @@ public struct ComposeSheet: View {
                     .padding(.horizontal, 12)
                     .frame(height: 38)
                     .contentShape(Capsule())
-                    .background(Color.accentColor.opacity(0.18), in: Capsule())
+                    .background(themeColor.opacity(0.18), in: Capsule())
                     .glassEffect(.regular.interactive(), in: .capsule)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(themeColor)
                 }
                 .buttonStyle(.plain)
                 .contentShape(Capsule())
@@ -407,133 +433,138 @@ public struct ComposeSheet: View {
 
     private var composeContextHeaderRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    Button {
-                        showTargetPickerPopover.toggle()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: targetIconName)
-                                .font(.caption.weight(.semibold))
-                            Text(targetButtonTitle)
-                                .font(.caption.weight(.semibold))
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        Button {
+                            showTargetPickerPopover.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: targetIconName)
+                                    .font(.caption.weight(.semibold))
+                                Text(targetButtonTitle)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .contentShape(Capsule())
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                            .foregroundStyle(viewModel.targetKind == nil ? Color.secondary : themeColor)
+                        }
+                        .buttonStyle(.plain)
+
+                        if viewModel.targetKind != nil {
+                            Button {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    viewModel.clearTargetSelection()
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("清除关联板块")
+                        }
+                    }
+
+                    let kinds = viewModel.availablePublishKinds
+                    if kinds.count > 1 {
+                        ForEach(kinds, id: \.self) { kind in
+                            let isSelected = viewModel.publishKind == kind
+                            Button {
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    viewModel.publishKind = kind
+                                }
+                            } label: {
+                                Text(publishKindTitle(kind))
+                                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 32)
+                                    .background(
+                                        isSelected ? themeColor.opacity(0.18) : Color(.tertiarySystemFill),
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(isSelected ? themeColor : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    if !viewModel.selectedDyhTitle.isEmpty || !viewModel.selectedDyhID.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "newspaper")
+                                .font(.caption2.weight(.semibold))
+                            Text(viewModel.selectedDyhTitle.isEmpty ? "看看号" : viewModel.selectedDyhTitle)
+                                .font(.caption.weight(.medium))
                                 .lineLimit(1)
+                            Button {
+                                viewModel.selectedDyhID = ""
+                                viewModel.selectedDyhTitle = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.plain)
                         }
                         .padding(.horizontal, 10)
                         .frame(height: 32)
-                        .contentShape(Capsule())
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .foregroundStyle(viewModel.targetKind == nil ? Color.secondary : Color.accentColor)
+                        .background(themeColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(themeColor)
                     }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showTargetPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                        ComposeTargetPickerPopover(
-                            currentKind: viewModel.targetKind,
-                            onSelect: { kind, id, title, logo, subTabs, allowRate in
-                                viewModel.applyTargetSelection(
-                                    kind: kind,
-                                    id: id,
-                                    title: title,
-                                    logo: logo,
-                                    allowRating: allowRate,
-                                    subTabs: subTabs
-                                )
-                                showTargetPickerPopover = false
-                            },
-                            onClear: {
-                                viewModel.clearTargetSelection()
-                                showTargetPickerPopover = false
+
+                    if !viewModel.selectedGoodsTitle.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bag")
+                                .font(.caption2.weight(.semibold))
+                            Text(viewModel.selectedGoodsTitle)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                                .frame(maxWidth: 140)
+                            Button {
+                                viewModel.selectedGoodsURL = ""
+                                viewModel.selectedGoodsTitle = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption2)
                             }
-                        )
-                        .presentationCompactAdaptation(.popover)
-                    }
-
-                    if viewModel.targetKind != nil {
-                        Button {
-                            withAnimation(.snappy(duration: 0.2)) {
-                                viewModel.clearTargetSelection()
-                            }
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("清除关联板块")
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .background(themeColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(themeColor)
                     }
                 }
-
-                let kinds = viewModel.availablePublishKinds
-                if kinds.count > 1 {
-                    ForEach(kinds, id: \.self) { kind in
-                        let isSelected = viewModel.publishKind == kind
-                        Button {
-                            withAnimation(.snappy(duration: 0.22)) {
-                                viewModel.publishKind = kind
-                            }
-                        } label: {
-                            Text(publishKindTitle(kind))
-                                .font(.caption.weight(isSelected ? .semibold : .medium))
-                                .padding(.horizontal, 10)
-                                .frame(height: 32)
-                                .background(
-                                    isSelected ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                if !viewModel.selectedDyhTitle.isEmpty || !viewModel.selectedDyhID.isEmpty {
-                    HStack(spacing: 4) {
-                        Image(systemName: "newspaper")
-                            .font(.caption2.weight(.semibold))
-                        Text(viewModel.selectedDyhTitle.isEmpty ? "看看号" : viewModel.selectedDyhTitle)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                        Button {
-                            viewModel.selectedDyhID = ""
-                            viewModel.selectedDyhTitle = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    .foregroundStyle(Color.accentColor)
-                }
-
-                if !viewModel.selectedGoodsTitle.isEmpty {
-                    HStack(spacing: 4) {
-                        Image(systemName: "bag")
-                            .font(.caption2.weight(.semibold))
-                        Text(viewModel.selectedGoodsTitle)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                            .frame(maxWidth: 140)
-                        Button {
-                            viewModel.selectedGoodsURL = ""
-                            viewModel.selectedGoodsTitle = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    .foregroundStyle(Color.accentColor)
-                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 1)
         }
         .scrollEdgeEffectHidden(true)
+        .popover(isPresented: $showTargetPickerPopover, attachmentAnchor: .point(.center), arrowEdge: .bottom) {
+            ComposeTargetPickerPopover(
+                currentKind: viewModel.targetKind,
+                currentTargetID: viewModel.targetID,
+                accentColor: themeColor,
+                onSelect: { kind, id, title, logo, subTabs, allowRate in
+                    viewModel.applyTargetSelection(
+                        kind: kind,
+                        id: id,
+                        title: title,
+                        logo: logo,
+                        allowRating: allowRate,
+                        subTabs: subTabs
+                    )
+                    showTargetPickerPopover = false
+                },
+                onClear: {
+                    viewModel.clearTargetSelection()
+                    showTargetPickerPopover = false
+                }
+            )
+            .presentationCompactAdaptation(.popover)
+        }
     }
 
     private var targetIconName: String {
@@ -578,7 +609,7 @@ public struct ComposeSheet: View {
                     HStack(spacing: 6) {
                         Image(systemName: "questionmark.bubble")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(themeColor)
                         Text(viewModel.questionTitle)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -663,10 +694,10 @@ public struct ComposeSheet: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(
-                            viewModel.largeCover ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill),
+                            viewModel.largeCover ? themeColor.opacity(0.18) : Color(.tertiarySystemFill),
                             in: Capsule()
                         )
-                        .foregroundStyle(viewModel.largeCover ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(viewModel.largeCover ? themeColor : Color.secondary)
                     }
                     .buttonStyle(.plain)
                     Spacer()
@@ -703,6 +734,7 @@ public struct ComposeSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("请输入图文标题（必填）", text: $viewModel.articleTitle)
                 .font(.headline)
+                .focused($isArticleTitleFocused)
                 .padding(12)
                 .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
@@ -826,13 +858,14 @@ public struct ComposeSheet: View {
                 }
                 .buttonStyle(.plain)
 
+                let pillTint = themeColor
                 PhotosPicker(selection: $articleBlockImageItems, maxSelectionCount: 9, matching: .images) {
                     Label("插入图片段落", systemImage: "photo.badge.plus")
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
-                        .background(Color.accentColor.opacity(0.14), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
+                        .background(pillTint.opacity(0.14), in: Capsule())
+                        .foregroundStyle(pillTint)
                 }
 
                 Spacer(minLength: 0)
@@ -869,10 +902,10 @@ public struct ComposeSheet: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(
-                        viewModel.ratingBuyStatus ? Color.accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                        viewModel.ratingBuyStatus ? themeColor.opacity(0.16) : Color(.tertiarySystemFill),
                         in: Capsule()
                     )
-                    .foregroundStyle(viewModel.ratingBuyStatus ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(viewModel.ratingBuyStatus ? themeColor : Color.secondary)
             }
             .buttonStyle(.plain)
         }
@@ -913,11 +946,11 @@ public struct ComposeSheet: View {
                         .font(.subheadline.weight(.semibold))
                         .frame(width: 36, height: 36)
                         .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(themeColor)
                 }
                 .buttonStyle(.plain)
-                .popover(isPresented: $showErshouPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    ComposeErshouPickerPopover(viewModel: viewModel) { item in
+                .popover(isPresented: $showErshouPickerPopover, attachmentAnchor: .point(.center), arrowEdge: .bottom) {
+                    ComposeErshouPickerPopover(viewModel: viewModel, accentColor: themeColor) { item in
                         viewModel.ershouProductTitle = item.title
                         if !item.typeID.isEmpty { viewModel.ershouTypeID = item.typeID }
                         if !item.productID.isEmpty { viewModel.ershouProductID = item.productID }
@@ -1022,7 +1055,7 @@ public struct ComposeSheet: View {
                         .padding(.horizontal, 12)
                         .frame(height: 36)
                         .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
-                        .foregroundStyle(viewModel.configNameInput.isEmpty ? Color.secondary : Color.accentColor)
+                        .foregroundStyle(viewModel.configNameInput.isEmpty ? Color.secondary : themeColor)
                     }
                 } else {
                     TextField(viewModel.isLoadingVersions ? "读取配置中…" : "版本配置（如 16GB+512GB）", text: $viewModel.configNameInput)
@@ -1086,8 +1119,8 @@ public struct ComposeSheet: View {
                             .font(.caption.weight(isSel ? .semibold : .regular))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
-                            .background(isSel ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill), in: Capsule())
-                            .foregroundStyle(isSel ? Color.accentColor : Color.secondary)
+                            .background(isSel ? themeColor.opacity(0.18) : Color(.tertiarySystemFill), in: Capsule())
+                            .foregroundStyle(isSel ? themeColor : Color.secondary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -1126,9 +1159,17 @@ public struct ComposeSheet: View {
         if !isQuickReply && viewModel.publishKind == .article,
            let targetBlock = viewModel.articleBlocks.first(where: { $0.id == activeArticleBlockID && !$0.isImage })
             ?? viewModel.articleBlocks.last(where: { !$0.isImage }) {
-            targetBlock.controller.insert(text)
+            if targetBlock.controller.coordinator != nil || targetBlock.controller.textView != nil {
+                targetBlock.controller.insert(text)
+            } else if let idx = viewModel.articleBlocks.firstIndex(where: { $0.id == targetBlock.id }) {
+                viewModel.articleBlocks[idx].text += text
+            }
         } else {
-            editorController.insert(text)
+            if editorController.coordinator != nil || editorController.textView != nil {
+                editorController.insert(text)
+            } else {
+                viewModel.text += text
+            }
         }
     }
 
@@ -1157,13 +1198,13 @@ public struct ComposeSheet: View {
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: .circle)
-                        .foregroundStyle(showEmojiPanel ? Color.accentColor : Color.primary)
+                        .foregroundStyle(showEmojiPanel ? themeColor : Color.primary)
                 }
                 .buttonStyle(.plain)
                 .contentShape(Circle())
                 .accessibilityLabel("选择表情")
                 .popover(isPresented: $showEmojiPanel, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    EmojiPickerView(width: 316, height: 276) { name in
+                    EmojiPickerView(width: 316, height: 276, accentColor: themeColor) { name in
                         insertIntoActiveEditor(name)
                     }
                     .presentationCompactAdaptation(.popover)
@@ -1179,13 +1220,13 @@ public struct ComposeSheet: View {
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: .circle)
-                        .foregroundStyle(showMentionUserPopover ? Color.accentColor : Color.primary)
+                        .foregroundStyle(showMentionUserPopover ? themeColor : Color.primary)
                 }
                 .buttonStyle(.plain)
                 .contentShape(Circle())
                 .accessibilityLabel("提及用户")
                 .popover(isPresented: $showMentionUserPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    ComposeMentionPickerPopover(kind: .user) { insertion in
+                    ComposeMentionPickerPopover(kind: .user, accentColor: themeColor) { insertion in
                         insertIntoActiveEditor(insertion)
                         showMentionUserPopover = false
                     }
@@ -1202,13 +1243,13 @@ public struct ComposeSheet: View {
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: .circle)
-                        .foregroundStyle(showMentionTopicPopover ? Color.accentColor : Color.primary)
+                        .foregroundStyle(showMentionTopicPopover ? themeColor : Color.primary)
                 }
                 .buttonStyle(.plain)
                 .contentShape(Circle())
                 .accessibilityLabel("插入话题")
                 .popover(isPresented: $showMentionTopicPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    ComposeMentionPickerPopover(kind: .topic) { insertion in
+                    ComposeMentionPickerPopover(kind: .topic, accentColor: themeColor) { insertion in
                         insertIntoActiveEditor(insertion)
                         showMentionTopicPopover = false
                     }
@@ -1247,7 +1288,7 @@ public struct ComposeSheet: View {
                             .frame(height: 36)
                             .contentShape(Capsule())
                             .glassEffect(.regular.interactive(), in: .capsule)
-                            .foregroundStyle(viewModel.subTabOption == .none ? Color.secondary : Color.accentColor)
+                            .foregroundStyle(viewModel.subTabOption == .none ? Color.secondary : themeColor)
                         }
                         .buttonStyle(.plain)
                         .contentShape(Capsule())
@@ -1310,29 +1351,74 @@ public struct ComposeSheet: View {
                         .frame(height: 36)
                         .contentShape(Capsule())
                         .glassEffect(.regular.interactive(), in: .capsule)
-                        .foregroundStyle((viewModel.isSelfOnly || viewModel.originalType > 0) ? Color.accentColor : Color.secondary)
+                        .foregroundStyle((viewModel.isSelfOnly || viewModel.originalType > 0) ? themeColor : Color.secondary)
                     }
                     .buttonStyle(.plain)
                     .contentShape(Capsule())
-                    .popover(isPresented: $showGoodsPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                        ComposeGoodsPickerPopover(appState: appState) { title, url in
-                            viewModel.selectedGoodsTitle = title
-                            viewModel.selectedGoodsURL = url
-                            showGoodsPickerPopover = false
-                        }
-                        .presentationCompactAdaptation(.popover)
-                    }
-                    .popover(isPresented: $showDyhPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                        ComposeDyhPickerPopover(viewModel: viewModel) { id, title in
-                            viewModel.selectedDyhID = id
-                            viewModel.selectedDyhTitle = title
-                            showDyhPickerPopover = false
-                        }
-                        .presentationCompactAdaptation(.popover)
-                    }
                 }
             }
         }
+        .popover(isPresented: $showGoodsPickerPopover, attachmentAnchor: .point(.center), arrowEdge: .bottom) {
+            ComposeGoodsPickerPopover(
+                appState: appState,
+                selectedGoodsURL: viewModel.selectedGoodsURL,
+                accentColor: themeColor
+            ) { title, url in
+                viewModel.selectedGoodsTitle = title
+                viewModel.selectedGoodsURL = url
+                showGoodsPickerPopover = false
+            }
+            .presentationCompactAdaptation(.popover)
+        }
+        .popover(isPresented: $showDyhPickerPopover, attachmentAnchor: .point(.center), arrowEdge: .bottom) {
+            ComposeDyhPickerPopover(viewModel: viewModel, accentColor: themeColor) { id, title in
+                viewModel.selectedDyhID = id
+                viewModel.selectedDyhTitle = title
+                showDyhPickerPopover = false
+            }
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+private struct ComposePopoverSearchField: View {
+    let prompt: String
+    @Binding var text: String
+    let accentColor: Color
+    var onClear: (() -> Void)? = nil
+
+    private var hasQuery: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(hasQuery ? accentColor : Color.secondary)
+            TextField(prompt, text: $text)
+                .font(.subheadline)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    onClear?()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color(.tertiarySystemFill), in: Capsule())
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
     }
 }
 
@@ -1343,6 +1429,7 @@ private struct ComposeMentionPickerPopover: View {
     }
 
     let kind: Kind
+    let accentColor: Color
     let onSelect: (String) -> Void
 
     @State private var keyword = ""
@@ -1356,38 +1443,14 @@ private struct ComposeMentionPickerPopover: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                TextField(searchPrompt, text: $keyword)
-                    .font(.subheadline)
-                    .textFieldStyle(.plain)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                if !keyword.isEmpty {
-                    Button {
-                        keyword = ""
-                        users = []
-                        topics = []
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
+            ComposePopoverSearchField(
+                prompt: searchPrompt,
+                text: $keyword,
+                accentColor: accentColor
+            ) {
+                users = []
+                topics = []
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Color(.tertiarySystemFill), in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
 
             ScrollView {
                 LazyVStack(spacing: 6) {
@@ -1443,7 +1506,7 @@ private struct ComposeMentionPickerPopover: View {
                                     HStack(spacing: 8) {
                                         Text("#\(topic.title)#")
                                             .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
+                                            .foregroundStyle(accentColor)
                                             .lineLimit(1)
                                         Spacer(minLength: 0)
                                         Text("\(Formatting.count(topic.feedNum)) 动态")
@@ -1468,6 +1531,7 @@ private struct ComposeMentionPickerPopover: View {
         }
         .frame(width: 316, height: 276, alignment: .top)
         .clipped()
+        .tint(accentColor)
         .task(id: keyword) {
             let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -1502,6 +1566,8 @@ private struct ComposeTargetPickerPopover: View {
     }
 
     let currentKind: ComposeTargetKind?
+    let currentTargetID: String
+    let accentColor: Color
     let onSelect: (ComposeTargetKind, String, String, String, [ProductSubTabMetadata], Bool) -> Void
     let onClear: () -> Void
 
@@ -1513,35 +1579,56 @@ private struct ComposeTargetPickerPopover: View {
     @State private var isSearching = false
 
     var body: some View {
-        VStack(spacing: 8) {
-            Picker("板块类型", selection: $selectedTab) {
-                ForEach(Tab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
+        VStack(spacing: 0) {
+            ComposePopoverSearchField(
+                prompt: "搜索\(selectedTab.rawValue)…",
+                text: $keyword,
+                accentColor: accentColor
+            ) {
+                topics = []
+                products = []
+                apps = []
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
 
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                TextField("搜索\(selectedTab.rawValue)…", text: $keyword)
-                    .font(.subheadline)
-                    .textFieldStyle(.plain)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+            HStack(spacing: 6) {
+                ForEach(Tab.allCases) { tab in
+                    let isSelected = selectedTab == tab
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            selectedTab = tab
+                        }
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.caption.weight(isSelected ? .semibold : .medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(
+                                isSelected ? accentColor.opacity(0.18) : Color(.tertiarySystemFill),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(isSelected ? accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer(minLength: 4)
+
                 if currentKind != nil {
-                    Button("不关联") { onClear() }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
+                    Button {
+                        onClear()
+                    } label: {
+                        Text("不关联")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(accentColor.opacity(0.14), in: Capsule())
+                            .foregroundStyle(accentColor)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Color(.tertiarySystemFill), in: Capsule())
-            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
 
             ScrollView {
                 LazyVStack(spacing: 6) {
@@ -1556,62 +1643,89 @@ private struct ComposeTargetPickerPopover: View {
                         switch selectedTab {
                         case .tag:
                             ForEach(topics) { item in
+                                let isPicked = (currentKind == .tag && currentTargetID == item.title)
                                 Button {
                                     onSelect(.tag, item.title, item.title, item.logo, [], item.allowRate || item.openRate)
                                 } label: {
                                     HStack {
                                         Text("#\(item.title)#")
                                             .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
+                                            .foregroundStyle(isPicked ? accentColor : Color.primary)
                                         Spacer()
                                         Text("\(Formatting.count(item.feedNum)) 动态")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
+                                        if isPicked {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(accentColor)
+                                        }
                                     }
                                     .padding(10)
-                                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .background(
+                                        isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
                                 }
                                 .buttonStyle(.plain)
                             }
                         case .product:
                             ForEach(products) { item in
+                                let isPicked = (currentKind == .product && currentTargetID == item.id)
                                 Button {
                                     onSelect(.product, item.id, item.title, item.logo, item.subTabs, item.allowRate)
                                 } label: {
                                     HStack {
                                         Text(item.title)
                                             .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
+                                            .foregroundStyle(isPicked ? accentColor : Color.primary)
                                         Spacer()
                                         if !item.priceText.isEmpty {
                                             Text(item.priceText)
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                         }
+                                        if isPicked {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(accentColor)
+                                        }
                                     }
                                     .padding(10)
-                                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .background(
+                                        isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
                                 }
                                 .buttonStyle(.plain)
                             }
                         case .apk:
                             ForEach(apps) { item in
+                                let isPicked = (currentKind == .apk && currentTargetID == item.id)
                                 Button {
                                     onSelect(.apk, item.id, item.title, item.logo, [], item.allowRating)
                                 } label: {
                                     HStack {
                                         Text(item.title)
                                             .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
+                                            .foregroundStyle(isPicked ? accentColor : Color.primary)
                                         Spacer()
                                         if !item.score.isEmpty {
                                             Text("\(item.score)分")
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                         }
+                                        if isPicked {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(accentColor)
+                                        }
                                     }
                                     .padding(10)
-                                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .background(
+                                        isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -1619,11 +1733,15 @@ private struct ComposeTargetPickerPopover: View {
                     }
                 }
                 .padding(.horizontal, 12)
+                .padding(.top, 4)
                 .padding(.bottom, 12)
             }
             .scrollEdgeEffectHidden(true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 316, height: 300, alignment: .top)
+        .frame(width: 316, height: 296, alignment: .top)
+        .clipped()
+        .tint(accentColor)
         .onAppear {
             switch currentKind {
             case .product: selectedTab = .product
@@ -1657,6 +1775,8 @@ private struct ComposeTargetPickerPopover: View {
 
 private struct ComposeGoodsPickerPopover: View {
     let appState: AppState
+    let selectedGoodsURL: String
+    let accentColor: Color
     let onPick: (String, String) -> Void
 
     @State private var keyword = ""
@@ -1665,22 +1785,14 @@ private struct ComposeGoodsPickerPopover: View {
     @State private var isPreparing = false
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                TextField("搜索商品名称或粘贴商品链接…", text: $keyword)
-                    .font(.subheadline)
-                    .textFieldStyle(.plain)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+        VStack(spacing: 0) {
+            ComposePopoverSearchField(
+                prompt: "搜索商品名称或粘贴商品链接…",
+                text: $keyword,
+                accentColor: accentColor
+            ) {
+                items = []
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Color(.tertiarySystemFill), in: Capsule())
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
 
             ScrollView {
                 LazyVStack(spacing: 6) {
@@ -1693,6 +1805,7 @@ private struct ComposeGoodsPickerPopover: View {
                             .padding(.vertical, 28)
                     } else {
                         ForEach(items) { item in
+                            let isPicked = !selectedGoodsURL.isEmpty && (selectedGoodsURL == item.url || selectedGoodsURL == item.mallURL)
                             Button {
                                 Task { await choose(item) }
                             } label: {
@@ -1700,7 +1813,7 @@ private struct ComposeGoodsPickerPopover: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.title)
                                             .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
+                                            .foregroundStyle(isPicked ? accentColor : Color.primary)
                                             .lineLimit(1)
                                         let meta = [item.mallTitle, item.price.isEmpty ? "" : "¥\(item.price)"].filter { !$0.isEmpty }.joined(separator: " · ")
                                         if !meta.isEmpty {
@@ -1710,20 +1823,32 @@ private struct ComposeGoodsPickerPopover: View {
                                         }
                                     }
                                     Spacer(minLength: 0)
+                                    if isPicked {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(accentColor)
+                                    }
                                 }
                                 .padding(10)
-                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .background(
+                                    isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
                 .padding(.horizontal, 12)
+                .padding(.top, 2)
                 .padding(.bottom, 12)
             }
             .scrollEdgeEffectHidden(true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 316, height: 280, alignment: .top)
+        .clipped()
+        .tint(accentColor)
         .task(id: keyword) {
             let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -1759,26 +1884,31 @@ private struct ComposeGoodsPickerPopover: View {
 
 private struct ComposeDyhPickerPopover: View {
     @Bindable var viewModel: ComposeViewModel
+    let accentColor: Color
     let onSelect: (String, String) -> Void
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 6) {
+                let isNoneSelected = viewModel.selectedDyhID.isEmpty
                 Button {
                     onSelect("", "")
                 } label: {
                     HStack {
                         Text("不发布到看看号")
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(isNoneSelected ? accentColor : Color.primary)
                         Spacer()
-                        if viewModel.selectedDyhID.isEmpty {
+                        if isNoneSelected {
                             Image(systemName: "checkmark")
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(accentColor)
                         }
                     }
                     .padding(10)
-                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(
+                        isNoneSelected ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
                 }
                 .buttonStyle(.plain)
 
@@ -1786,21 +1916,25 @@ private struct ComposeDyhPickerPopover: View {
                     ProgressView().padding(.vertical, 20)
                 } else {
                     ForEach(viewModel.editableDyhs) { dyh in
+                        let isSelected = viewModel.selectedDyhID == dyh.id
                         Button {
                             onSelect(dyh.id, dyh.title)
                         } label: {
                             HStack {
                                 Text(dyh.title)
                                     .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(isSelected ? accentColor : Color.primary)
                                 Spacer()
-                                if viewModel.selectedDyhID == dyh.id {
+                                if isSelected {
                                     Image(systemName: "checkmark")
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(accentColor)
                                 }
                             }
                             .padding(10)
-                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(
+                                isSelected ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
                         }
                         .buttonStyle(.plain)
                     }
@@ -1810,11 +1944,14 @@ private struct ComposeDyhPickerPopover: View {
         }
         .scrollEdgeEffectHidden(true)
         .frame(width: 280, height: 240, alignment: .top)
+        .clipped()
+        .tint(accentColor)
     }
 }
 
 private struct ComposeErshouPickerPopover: View {
     @Bindable var viewModel: ComposeViewModel
+    let accentColor: Color
     let onPick: (SecondHandCategoryItem) -> Void
 
     var body: some View {
@@ -1833,41 +1970,54 @@ private struct ComposeErshouPickerPopover: View {
                             viewModel.selectedSecondHandBrandID = ""
                         }
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(accentColor)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 4)
 
                         ForEach(viewModel.secondHandProducts) { item in
+                            let isPicked = !viewModel.ershouProductID.isEmpty && viewModel.ershouProductID == item.productID
                             Button {
                                 onPick(item)
                             } label: {
                                 HStack {
                                     Text(item.title)
                                         .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(isPicked ? accentColor : Color.primary)
                                     Spacer()
+                                    if isPicked {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(accentColor)
+                                    }
                                 }
                                 .padding(10)
-                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .background(
+                                    isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
                     } else {
                         ForEach(viewModel.secondHandBrands) { brand in
+                            let isPicked = viewModel.selectedSecondHandBrandID == brand.id
                             Button {
                                 Task { await viewModel.selectSecondHandBrand(brand) }
                             } label: {
                                 HStack {
                                     Text(brand.title)
                                         .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(isPicked ? accentColor : Color.primary)
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(isPicked ? accentColor : Color.secondary)
                                 }
                                 .padding(10)
-                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .background(
+                                    isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -1879,5 +2029,7 @@ private struct ComposeErshouPickerPopover: View {
             .scrollEdgeEffectHidden(true)
         }
         .frame(width: 300, height: 280, alignment: .top)
+        .clipped()
+        .tint(accentColor)
     }
 }

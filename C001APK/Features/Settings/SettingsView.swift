@@ -62,7 +62,7 @@ public struct SettingsView: View {
 
                 Toggle("滑动时自动收起底栏", isOn: $settings.autoMinimizeTabBarOnScroll)
                 Toggle("分类提示条是否自动展开", isOn: $settings.autoExpandCategoryWheelOnScroll)
-                Toggle("不写东西（隐藏主页发布按钮）", isOn: $settings.hideHomePublishButton)
+                Toggle("不写东西（隐藏发布按钮）", isOn: $settings.hideHomePublishButton)
                 Toggle("触感反馈", isOn: $settings.enableHapticFeedback)
             }
 
