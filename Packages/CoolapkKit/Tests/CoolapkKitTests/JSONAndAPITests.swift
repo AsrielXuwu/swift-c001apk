@@ -371,10 +371,10 @@ final class JSONAndAPITests: XCTestCase {
             kind: .ershou,
             message: "出闲置",
             secondHand: FeedSecondHandDraft(
-                productTitle: "小米18",
+                productTitle: "未知闲置",
                 price: "3999",
                 ershouTypeID: "",
-                ershouProductID: "5754",
+                ershouProductID: "",
                 city: "北京"
             )
         )))

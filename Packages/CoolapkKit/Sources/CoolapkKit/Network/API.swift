@@ -2129,13 +2129,14 @@ public enum API: Sendable {
             form["ershou_price"] = cleanPrice
             form["is_face_deal"] = s.isFaceDeal ? "1" : "0"
             form["deal_type"] = String(s.dealType)
-            let resolvedErshouTypeID = s.ershouTypeID.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !resolvedErshouTypeID.isEmpty else {
-                throw APIError.message("请选择商品类型")
-            }
             let resolvedProductID = !s.ershouProductID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? s.ershouProductID.trimmingCharacters(in: .whitespacesAndNewlines)
                 : (targetType == "product_phone" ? targetID : "")
+            let rawErshouTypeID = s.ershouTypeID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedErshouTypeID = !rawErshouTypeID.isEmpty ? rawErshouTypeID : (resolvedProductID.isEmpty ? "" : "1000")
+            guard !resolvedErshouTypeID.isEmpty else {
+                throw APIError.message("请选择商品类型")
+            }
             form["ershou_type_id"] = resolvedErshouTypeID
             form["ershou_product_id"] = resolvedProductID
             form["product_config_data"] = s.productConfigData.trimmingCharacters(in: .whitespacesAndNewlines)
