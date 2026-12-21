@@ -2468,7 +2468,7 @@ public enum API: Sendable {
             let rawOptions: [String] = {
                 let arr = item.data.array.map { $0.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                 if !arr.isEmpty { return arr }
-                return item.value.array.map { $0.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                return (item.dictionary["value"]?.array ?? []).map { $0.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             }()
             guard !key.isEmpty, !title.isEmpty, !rawOptions.isEmpty, seen.insert(key).inserted else { continue }
             let isSingle = item.checkBox.int == 1 || item.checkBox.bool
