@@ -100,15 +100,16 @@ public struct HomeView: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if !appState.settings.hideHomePublishButton {
-                    HomePublishFAB(fabState: fabState) {
+                    FloatingPublishButton {
                         if appState.accounts.isLoggedIn {
-                            appState.composeMode = .newFeed
+                            appState.composeMode = currentHomePublishMode(for: activeDisplayTab)
                         } else {
                             appState.showLoginSheet = true
                         }
                     }
                     .padding(.trailing, 16)
                     .padding(.bottom, 12 + missingTabInset)
+                    .zIndex(50)
                 }
             }
             .overlay {
@@ -117,7 +118,7 @@ public struct HomeView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                let wheelBottomInset = 12 + missingTabInset + (appState.settings.hideHomePublishButton ? 0 : 54)
+                let wheelBottomInset = 12 + missingTabInset + (appState.settings.hideHomePublishButton ? 0 : 58)
                 Group {
                     if !wheelKey.isEmpty {
                         homeBottomWheel(for: activeDisplayTab, proxy: proxy)
@@ -418,7 +419,7 @@ public struct HomeView: View {
             selection: followViewModel.segment,
             titleProvider: { $0.rawValue },
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
-            maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 54)),
+            maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 58)),
             onSelect: { seg in
                 withAnimation(.snappy(duration: 0.24)) {
                     followViewModel.segment = seg
@@ -448,7 +449,7 @@ public struct HomeView: View {
             selection: viewModel.selectedSubCategoryByTab[tab],
             titleProvider: \.title,
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
-            maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 54)),
+            maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 58)),
             onSelect: { item in
                 fabState.expandForScrollToTop(pageID: HomeDisplayTab.builtin(tab).id)
                 Task { await viewModel.selectSubCategory(item, for: tab, appState: appState) }
@@ -1211,36 +1212,26 @@ private final class HomeFabState {
     }
 }
 
-private struct HomePublishFAB: View {
-    let fabState: HomeFabState
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: fabState.isCollapsed ? 0 : 6) {
-                Image(systemName: "square.and.pencil")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 22, height: 22)
-                if !fabState.isCollapsed {
-                    Text("发布动态")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
-                }
+extension HomeView {
+    private func currentHomePublishMode(for displayTab: HomeDisplayTab) -> ComposeMode {
+        switch displayTab {
+        case let .builtin(tab):
+            let sub = viewModel.selectedSubCategoryByTab[tab]
+            if let ctx = ComposeContextResolver.forHomeTab(tab: tab, selectedSubCategory: sub) {
+                return .contextualFeed(ctx)
             }
-            .padding(.horizontal, fabState.isCollapsed ? 11 : 16)
-            .frame(minWidth: 44, minHeight: 44, maxHeight: 44)
-            .background(Color.black.opacity(0.001), in: Capsule())
-            .clipShape(Capsule())
-            .contentShape(Capsule())
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .foregroundStyle(Color.accentColor)
+            return .newFeed
+        case let .server(sTab):
+            if let ctx = ComposeContextResolver.forPage(
+                link: sTab.url,
+                pageTitle: sTab.title,
+                activeTab: nil,
+                metadata: nil
+            ) {
+                return .contextualFeed(ctx)
+            }
+            return .newFeed
         }
-        .buttonStyle(.plain)
-        .contentShape(Capsule())
-        .zIndex(50)
-        .animation(.snappy(duration: 0.24), value: fabState.isCollapsed)
     }
 }
 

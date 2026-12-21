@@ -60,14 +60,21 @@ public struct ComposeSheet: View {
 
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var envDismiss
-    @Environment(\.colorScheme) private var colorScheme
     @State private var viewModel = ComposeViewModel()
     @State private var photoItems: [PhotosPickerItem] = []
+    @State private var articleCoverItem: PhotosPickerItem?
+    @State private var articleBlockImageItems: [PhotosPickerItem] = []
     @State private var showEmojiPanel = false
     @State private var showMentionUserPopover = false
     @State private var showMentionTopicPopover = false
+    @State private var showTargetPickerPopover = false
+    @State private var showGoodsPickerPopover = false
+    @State private var showDyhPickerPopover = false
+    @State private var showErshouPickerPopover = false
     @State private var keyboardOverlapHeight: CGFloat = 0
     @State private var isInputFocused = false
+    @State private var activeArticleBlockID: UUID?
+    @State private var isExpandedFullScreen = false
     @State private var editorController = RichEmojiTextEditorController()
 
     public init(mode: ComposeMode, onDismiss: (() -> Void)? = nil) {
@@ -79,8 +86,15 @@ public struct ComposeSheet: View {
         showEmojiPanel = false
         showMentionUserPopover = false
         showMentionTopicPopover = false
+        showTargetPickerPopover = false
+        showGoodsPickerPopover = false
+        showDyhPickerPopover = false
+        showErshouPickerPopover = false
         isInputFocused = false
         editorController.resignFocus()
+        for block in viewModel.articleBlocks {
+            block.controller.resignFocus()
+        }
         resignComposeKeyboardImmediately()
         if let onDismiss {
             onDismiss()
@@ -91,7 +105,15 @@ public struct ComposeSheet: View {
 
     private var titleText: String {
         switch mode {
-        case .newFeed: return "发布动态"
+        case .newFeed, .contextualFeed:
+            switch viewModel.publishKind {
+            case .article: return "发布图文"
+            case .rating: return "发布点评"
+            case .ershou: return "发布二手"
+            case .answer: return "发布回答"
+            case .comment: return "发布应用评价"
+            case .feed: return "发布动态"
+            }
         case .forward: return "转发动态"
         case let .replyToFeed(_, author): return "评论 @\(author)"
         case let .replyToComment(_, name): return "回复 @\(name)"
@@ -100,7 +122,14 @@ public struct ComposeSheet: View {
 
     private var placeholderText: String {
         switch mode {
-        case .newFeed: return "分享数码新鲜事、玩法或点评…"
+        case .newFeed, .contextualFeed:
+            switch viewModel.publishKind {
+            case .rating: return "写下你的真实使用评价…"
+            case .ershou: return "描述成色、箱说配件、瑕疵或交易说明…"
+            case .answer: return "写下你的回答…"
+            case .comment: return "分享这款应用的使用体验…"
+            default: return "分享数码新鲜事、玩法或点评…"
+            }
         case .forward: return "写下转发感想（可选）…"
         case let .replyToFeed(_, author): return "写下给 @\(author) 的评论…"
         case let .replyToComment(_, name): return "回复 @\(name)…"
@@ -108,8 +137,7 @@ public struct ComposeSheet: View {
     }
 
     private var isQuickReply: Bool {
-        if case .newFeed = mode { return false }
-        return true
+        !mode.isNewFeed
     }
 
     private var allowsImages: Bool {
@@ -120,15 +148,25 @@ public struct ComposeSheet: View {
     public var body: some View {
         composeRootContainer
             .onAppear {
-                isInputFocused = true
+                viewModel.applyInitialContext(from: mode)
+                if viewModel.publishKind != .article {
+                    isInputFocused = true
+                }
+            }
+            .task {
+                await viewModel.loadRecommendTagsIfNeeded()
+                if viewModel.targetKind == .product && viewModel.subTabOption == .daoshoujia {
+                    await viewModel.loadProductVersionsIfNeeded()
+                }
+            }
+            .onChange(of: viewModel.subTabOption) { _, next in
+                if next == .daoshoujia && viewModel.targetKind == .product {
+                    Task { await viewModel.loadProductVersionsIfNeeded() }
+                }
             }
             .onChange(of: isInputFocused) { _, focused in
-                if focused, showEmojiPanel || showMentionUserPopover || showMentionTopicPopover {
-                    withAnimation(.snappy(duration: 0.22, extraBounce: 0)) {
-                        showEmojiPanel = false
-                        showMentionUserPopover = false
-                        showMentionTopicPopover = false
-                    }
+                if focused {
+                    dismissAuxiliaryPopovers()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
@@ -148,22 +186,85 @@ public struct ComposeSheet: View {
             .onChange(of: photoItems) { _, items in
                 handleSelectedPhotoItems(items)
             }
+            .onChange(of: articleCoverItem) { _, item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        viewModel.setArticleCoverData(data)
+                    }
+                    articleCoverItem = nil
+                }
+            }
+            .onChange(of: articleBlockImageItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task {
+                    for item in items {
+                        if let data = try? await item.loadTransferable(type: Data.self) {
+                            viewModel.appendArticleImageData(data)
+                        }
+                    }
+                    articleBlockImageItems.removeAll()
+                }
+            }
+    }
+
+    private func dismissAuxiliaryPopovers() {
+        if showEmojiPanel || showMentionUserPopover || showMentionTopicPopover {
+            withAnimation(.snappy(duration: 0.22, extraBounce: 0)) {
+                showEmojiPanel = false
+                showMentionUserPopover = false
+                showMentionTopicPopover = false
+            }
+        }
     }
 
     private var composeRootContainer: some View {
         let baseBottomPadding: CGFloat = currentBottomSafeAreaInset() > 0 ? 8 : 10
+        let topSafePad: CGFloat = isExpandedFullScreen ? max(8, currentTopSafeAreaInset() + 6) : 0
         return composeMainGlassCard
+            .padding(.top, topSafePad)
             .padding(.bottom, keyboardOverlapHeight + baseBottomPadding)
+            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: isExpandedFullScreen)
     }
 
     private var composeMainGlassCard: some View {
         VStack(spacing: 10) {
             cardHeader
-            composeBody
+            if !isQuickReply {
+                composeContextHeaderRow
+            }
+            if isExpandedFullScreen {
+                ScrollView {
+                    composeScrollableFields
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    composeScrollableFields
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .frame(maxHeight: maxCompactContentHeight)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if !isQuickReply {
+                recommendedTopicBar
+            }
+            toolbarStrip
         }
         .padding(14)
+        .frame(maxHeight: isExpandedFullScreen ? .infinity : nil, alignment: .top)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
+    }
+
+    private var maxCompactContentHeight: CGFloat {
+        let hasExtraForm = !isQuickReply && (
+            viewModel.publishKind != .feed
+                || viewModel.subTabOption != .none
+                || !viewModel.pickedImages.isEmpty
+        )
+        return hasExtraForm ? 360 : 280
     }
 
     private func handleSelectedPhotoItems(_ items: [PhotosPickerItem]) {
@@ -171,7 +272,11 @@ public struct ComposeSheet: View {
         Task {
             for item in items {
                 if let data = try? await item.loadTransferable(type: Data.self) {
-                    viewModel.addImageData(data)
+                    if !isQuickReply && viewModel.publishKind == .article {
+                        viewModel.appendArticleImageData(data)
+                    } else {
+                        viewModel.addImageData(data)
+                    }
                 }
             }
             photoItems.removeAll()
@@ -190,6 +295,10 @@ public struct ComposeSheet: View {
 
     private func currentBottomSafeAreaInset() -> CGFloat {
         activeKeyWindow()?.safeAreaInsets.bottom ?? 0
+    }
+
+    private func currentTopSafeAreaInset() -> CGFloat {
+        activeKeyWindow()?.safeAreaInsets.top ?? 0
     }
 
     private func updateKeyboardOverlap(from notification: Notification, hiding: Bool = false) {
@@ -225,7 +334,7 @@ public struct ComposeSheet: View {
     }
 
     private var cardHeader: some View {
-        HStack {
+        HStack(spacing: 8) {
             Button {
                 closeSheet()
             } label: {
@@ -240,13 +349,31 @@ public struct ComposeSheet: View {
             .contentShape(Circle())
             .disabled(viewModel.isSubmitting)
 
-            Spacer()
+            if !isQuickReply {
+                Button {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        isExpandedFullScreen.toggle()
+                    }
+                } label: {
+                    Image(systemName: isExpandedFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .foregroundStyle(isExpandedFullScreen ? Color.accentColor : Color.primary)
+                }
+                .buttonStyle(.plain)
+                .contentShape(Circle())
+                .accessibilityLabel(isExpandedFullScreen ? "收起全屏编辑" : "全屏编辑")
+            }
+
+            Spacer(minLength: 4)
 
             Text(titleText)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             if viewModel.isSubmitting {
                 ProgressView()
@@ -278,100 +405,672 @@ public struct ComposeSheet: View {
         }
     }
 
-    private var composeBody: some View {
-        let hasSubTabRow = !isQuickReply && viewModel.subTabOption != .none
-        let textMinHeight: CGFloat = isQuickReply ? 104 : (hasSubTabRow ? 84 : 132)
-        let textLineRange: ClosedRange<Int> = isQuickReply ? (4...7) : (hasSubTabRow ? (3...6) : (5...10))
+    private var composeContextHeaderRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    Button {
+                        showTargetPickerPopover.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: targetIconName)
+                                .font(.caption.weight(.semibold))
+                            Text(targetButtonTitle)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .contentShape(Capsule())
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .foregroundStyle(viewModel.targetKind == nil ? Color.secondary : Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showTargetPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                        ComposeTargetPickerPopover(
+                            currentKind: viewModel.targetKind,
+                            onSelect: { kind, id, title, logo, subTabs, allowRate in
+                                viewModel.applyTargetSelection(
+                                    kind: kind,
+                                    id: id,
+                                    title: title,
+                                    logo: logo,
+                                    allowRating: allowRate,
+                                    subTabs: subTabs
+                                )
+                                showTargetPickerPopover = false
+                            },
+                            onClear: {
+                                viewModel.clearTargetSelection()
+                                showTargetPickerPopover = false
+                            }
+                        )
+                        .presentationCompactAdaptation(.popover)
+                    }
 
-        return VStack(spacing: 12) {
-            RichEmojiTextEditor(
-                placeholderText,
-                text: $viewModel.text,
-                isFocused: $isInputFocused,
-                controller: editorController,
-                textStyle: .body,
-                minLines: textLineRange.lowerBound,
-                maxLines: textLineRange.upperBound
-            )
-            .padding(12)
-            .frame(minHeight: textMinHeight, alignment: .topLeading)
-            .background(
-                Color(.secondarySystemGroupedBackground).opacity(0.68),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .onTapGesture {
-                editorController.focus()
+                    if viewModel.targetKind != nil {
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                viewModel.clearTargetSelection()
+                            }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清除关联板块")
+                    }
+                }
+
+                let kinds = viewModel.availablePublishKinds
+                if kinds.count > 1 {
+                    ForEach(kinds, id: \.self) { kind in
+                        let isSelected = viewModel.publishKind == kind
+                        Button {
+                            withAnimation(.snappy(duration: 0.22)) {
+                                viewModel.publishKind = kind
+                            }
+                        } label: {
+                            Text(publishKindTitle(kind))
+                                .font(.caption.weight(isSelected ? .semibold : .medium))
+                                .padding(.horizontal, 10)
+                                .frame(height: 32)
+                                .background(
+                                    isSelected ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if !viewModel.selectedDyhTitle.isEmpty || !viewModel.selectedDyhID.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "newspaper")
+                            .font(.caption2.weight(.semibold))
+                        Text(viewModel.selectedDyhTitle.isEmpty ? "看看号" : viewModel.selectedDyhTitle)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Button {
+                            viewModel.selectedDyhID = ""
+                            viewModel.selectedDyhTitle = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .foregroundStyle(Color.accentColor)
+                }
+
+                if !viewModel.selectedGoodsTitle.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bag")
+                            .font(.caption2.weight(.semibold))
+                        Text(viewModel.selectedGoodsTitle)
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .frame(maxWidth: 140)
+                        Button {
+                            viewModel.selectedGoodsURL = ""
+                            viewModel.selectedGoodsTitle = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.vertical, 1)
+        }
+        .scrollEdgeEffectHidden(true)
+    }
+
+    private var targetIconName: String {
+        switch viewModel.targetKind {
+        case .tag: return "number"
+        case .product: return "iphone"
+        case .apk: return "app.badge"
+        case .question: return "questionmark.circle"
+        case .dyh: return "newspaper"
+        case nil: return "plus.circle"
+        }
+    }
+
+    private var targetButtonTitle: String {
+        guard let kind = viewModel.targetKind, !viewModel.targetTitle.isEmpty else {
+            return "关联板块"
+        }
+        if kind == .tag {
+            return "#\(viewModel.targetTitle)#"
+        }
+        return viewModel.targetTitle
+    }
+
+    private func publishKindTitle(_ kind: FeedPublishKind) -> String {
+        switch kind {
+        case .feed: return "动态"
+        case .comment: return "评价"
+        case .article: return "图文"
+        case .rating: return "点评"
+        case .ershou: return "二手"
+        case .answer: return "回答"
+        }
+    }
+
+    @ViewBuilder
+    private var composeScrollableFields: some View {
+        VStack(spacing: 10) {
+            if !isQuickReply && viewModel.publishKind == .article {
+                articleComposerSection
+            } else {
+                if !isQuickReply && viewModel.publishKind == .answer && !viewModel.questionTitle.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "questionmark.bubble")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(viewModel.questionTitle)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                if !isQuickReply && viewModel.publishKind == .rating {
+                    ratingComposerHeader
+                }
+
+                if !isQuickReply && viewModel.publishKind == .ershou {
+                    ershouComposerSection
+                }
+
+                mainTextEditorCard
+
+                if !viewModel.pickedImages.isEmpty {
+                    pickedImagesStrip
+                }
+
+                if !isQuickReply && viewModel.publishKind == .rating {
+                    ratingExtraFieldsSection
+                }
+
+                if !isQuickReply && viewModel.publishKind == .feed && viewModel.targetKind == .product && viewModel.subTabOption != .none {
+                    productSubTabInputRow
+                }
+            }
+        }
+    }
+
+    private var mainTextEditorCard: some View {
+        let hasSubTabRow = !isQuickReply && viewModel.publishKind == .feed && viewModel.targetKind == .product && viewModel.subTabOption != .none
+        let minHeight: CGFloat = isExpandedFullScreen ? 180 : (isQuickReply ? 104 : (hasSubTabRow ? 84 : 124))
+        let minLines = isExpandedFullScreen ? 8 : (isQuickReply ? 4 : (hasSubTabRow ? 3 : 5))
+        let maxLines = isExpandedFullScreen ? 18 : (isQuickReply ? 7 : (hasSubTabRow ? 6 : 10))
+
+        return RichEmojiTextEditor(
+            placeholderText,
+            text: $viewModel.text,
+            isFocused: $isInputFocused,
+            controller: editorController,
+            textStyle: .body,
+            minLines: minLines,
+            maxLines: maxLines
+        )
+        .padding(12)
+        .frame(minHeight: minHeight, alignment: .topLeading)
+        .background(
+            Color(.secondarySystemGroupedBackground).opacity(0.68),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onTapGesture {
+            activeArticleBlockID = nil
+            editorController.focus()
+        }
+    }
+
+    private var pickedImagesStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !isQuickReply
+                && viewModel.publishKind == .feed
+                && viewModel.subTabOption != .handsOn
+                && viewModel.subTabOption != .samples {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            viewModel.largeCover.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: viewModel.largeCover ? "rectangle.inset.filled" : "square.grid.2x2")
+                                .font(.caption2.weight(.semibold))
+                            Text(viewModel.largeCover ? "大图封面展示" : "九宫格展示")
+                                .font(.caption.weight(.medium))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            viewModel.largeCover ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(viewModel.largeCover ? Color.accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
             }
 
-            if !viewModel.pickedImages.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(viewModel.pickedImages) { item in
-                            ZStack(alignment: .topTrailing) {
-                                Image(uiImage: item.image)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 68, height: 68)
-                                    .clipped()
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(viewModel.pickedImages) { item in
+                        ZStack(alignment: .topTrailing) {
+                            Image(uiImage: item.image)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 68, height: 68)
+                                .clipped()
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                                Button {
-                                    viewModel.removeImage(id: item.id)
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.white, .black.opacity(0.65))
-                                }
-                                .padding(3)
+                            Button {
+                                viewModel.removeImage(id: item.id)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.white, .black.opacity(0.65))
                             }
+                            .padding(3)
                         }
                     }
                 }
-                .scrollEdgeEffectHidden(true)
+            }
+            .scrollEdgeEffectHidden(true)
+        }
+    }
+
+    private var articleComposerSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("请输入图文标题（必填）", text: $viewModel.articleTitle)
+                .font(.headline)
+                .padding(12)
+                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            HStack(spacing: 10) {
+                PhotosPicker(selection: $articleCoverItem, matching: .images) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo.artframe")
+                            .font(.caption.weight(.semibold))
+                        Text(viewModel.articleCover == nil ? "添加题图封面（可选）" : "更换封面")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+                    .foregroundStyle(Color.primary)
+                }
+
+                if let cover = viewModel.articleCover {
+                    Image(uiImage: cover.image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 44, height: 28)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Button {
+                        viewModel.articleCover = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
             }
 
-            if hasSubTabRow {
-                productSubTabInputRow
+            ForEach($viewModel.articleBlocks) { $block in
+                let index = viewModel.articleBlocks.firstIndex(where: { $0.id == block.id }) ?? 0
+                if block.isImage, let img = block.image {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(uiImage: img.image)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: .infinity, maxHeight: 180)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            Button {
+                                viewModel.removeArticleBlock(id: block.id)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(.white, .black.opacity(0.65))
+                            }
+                            .padding(6)
+                        }
+                        TextField("图片注释（可选）", text: $block.description)
+                            .font(.caption)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                } else {
+                    let blockID = block.id
+                    let blockController = block.controller
+                    let blockFocus = Binding<Bool>(
+                        get: { activeArticleBlockID == blockID && isInputFocused },
+                        set: { focused in
+                            if focused {
+                                activeArticleBlockID = blockID
+                                isInputFocused = true
+                            } else if activeArticleBlockID == blockID {
+                                isInputFocused = false
+                            }
+                        }
+                    )
+                    ZStack(alignment: .topTrailing) {
+                        RichEmojiTextEditor(
+                            index == 0 ? "开始写图文正文，可随时在下方插入图片段落…" : "继续编辑文字段落…",
+                            text: $block.text,
+                            isFocused: blockFocus,
+                            controller: blockController,
+                            textStyle: .body,
+                            minLines: isExpandedFullScreen ? 4 : 3,
+                            maxLines: isExpandedFullScreen ? 16 : 8
+                        )
+                        .padding(12)
+                        .background(
+                            Color(.secondarySystemGroupedBackground).opacity(0.68),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .onTapGesture {
+                            activeArticleBlockID = blockID
+                            blockController.focus()
+                        }
+
+                        if viewModel.articleBlocks.filter({ !$0.isImage }).count > 1 {
+                            Button {
+                                viewModel.removeArticleBlock(id: blockID)
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(8)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    viewModel.appendArticleTextBlock()
+                } label: {
+                    Label("文字段落", systemImage: "text.badge.plus")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+
+                PhotosPicker(selection: $articleBlockImageItems, maxSelectionCount: 9, matching: .images) {
+                    Label("插入图片段落", systemImage: "photo.badge.plus")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private var ratingComposerHeader: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(1...5, id: \.self) { star in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        viewModel.ratingScore = star
+                    } label: {
+                        Image(systemName: star <= viewModel.ratingScore ? "star.fill" : "star")
+                            .font(.subheadline)
+                            .foregroundStyle(star <= viewModel.ratingScore ? Color.orange : Color.secondary.opacity(0.5))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text("\(viewModel.ratingScore) 星")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.orange)
+
+            Spacer(minLength: 4)
+
+            Button {
+                viewModel.ratingBuyStatus.toggle()
+            } label: {
+                Text(viewModel.ratingBuyStatus ? "已购买/拥有" : "暂未拥有")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        viewModel.ratingBuyStatus ? Color.accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                        in: Capsule()
+                    )
+                    .foregroundStyle(viewModel.ratingBuyStatus ? Color.accentColor : Color.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var ratingExtraFieldsSection: some View {
+        VStack(spacing: 6) {
+            TextField("优点 / 亮点（可选）", text: $viewModel.ratingGood)
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            TextField("缺点 / 不足（可选）", text: $viewModel.ratingBad)
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private var ershouComposerSection: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("二手物品名称（必填）", text: $viewModel.ershouProductTitle)
+                    .font(.subheadline)
+                    .padding(.horizontal, 10)
                     .frame(height: 36)
+                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                Button {
+                    showErshouPickerPopover.toggle()
+                    Task { await viewModel.loadSecondHandBrandsIfNeeded() }
+                } label: {
+                    Image(systemName: "tag.square")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 36, height: 36)
+                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showErshouPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    ComposeErshouPickerPopover(viewModel: viewModel) { item in
+                        viewModel.ershouProductTitle = item.title
+                        if !item.typeID.isEmpty { viewModel.ershouTypeID = item.typeID }
+                        if !item.productID.isEmpty { viewModel.ershouProductID = item.productID }
+                        showErshouPickerPopover = false
+                    }
+                    .presentationCompactAdaptation(.popover)
+                }
             }
 
-            toolbarStrip
+            HStack(spacing: 8) {
+                TextField("价格（元）", text: $viewModel.ershouPrice)
+                    .font(.subheadline)
+                    .keyboardType(.decimalPad)
+                    .padding(.horizontal, 10)
+                    .frame(height: 36)
+                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                Button {
+                    viewModel.ershouIsFaceDeal.toggle()
+                } label: {
+                    Text(viewModel.ershouIsFaceDeal ? "支持面交" : "平台担保")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .frame(height: 36)
+                        .background(
+                            viewModel.ershouIsFaceDeal ? Color.orange.opacity(0.16) : Color(.tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .foregroundStyle(viewModel.ershouIsFaceDeal ? Color.orange : Color.secondary)
+                }
+                .buttonStyle(.plain)
+
+                TextField("城市（可选）", text: $viewModel.ershouCity)
+                    .font(.subheadline)
+                    .padding(.horizontal, 10)
+                    .frame(width: 96, height: 36)
+                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            TextField("交易链接（闲鱼/转转等，可选）", text: $viewModel.ershouLinkURL)
+                .font(.caption)
+                .keyboardType(.URL)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 
     @ViewBuilder
     private var productSubTabInputRow: some View {
+        let rule = viewModel.subTabMetadata(for: viewModel.subTabOption)?.rule
         switch viewModel.subTabOption {
         case .none:
             EmptyView()
+        case .handsOn, .samples:
+            HStack(spacing: 6) {
+                Image(systemName: viewModel.pickedImages.isEmpty ? "photo.badge.exclamationmark" : "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(viewModel.pickedImages.isEmpty ? Color.orange : Color.green)
+                Text(viewModel.pickedImages.isEmpty ? "\(viewModel.subTabTitle(for: viewModel.subTabOption))需要至少附上 1 张图片" : "已添加 \(viewModel.pickedImages.count) 张图片")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         case .daoshoujia:
             HStack(spacing: 8) {
-                TextField("到手价（如 9599）", text: $viewModel.finalPriceInput)
+                TextField("到手价（如 4999）", text: $viewModel.finalPriceInput)
                     .font(.subheadline)
                     .keyboardType(.decimalPad)
                     .padding(.horizontal, 12)
                     .frame(height: 36)
                     .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
-                TextField("版本配置（如 16GB+512GB）", text: $viewModel.configNameInput)
-                    .font(.subheadline)
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
+
+                if !viewModel.productVersions.isEmpty {
+                    Menu {
+                        ForEach(viewModel.productVersions) { ver in
+                            Button {
+                                viewModel.selectedVersionID = ver.id
+                                viewModel.configNameInput = ver.title
+                            } label: {
+                                HStack {
+                                    Text(ver.title)
+                                    if viewModel.selectedVersionID == ver.id {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(viewModel.configNameInput.isEmpty ? "选择版本配置" : viewModel.configNameInput)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 36)
+                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
+                        .foregroundStyle(viewModel.configNameInput.isEmpty ? Color.secondary : Color.accentColor)
+                    }
+                } else {
+                    TextField(viewModel.isLoadingVersions ? "读取配置中…" : "版本配置（如 16GB+512GB）", text: $viewModel.configNameInput)
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .frame(height: 36)
+                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
+                }
             }
         case .battery:
-            TextField("亮屏续航时长（小时，如 8.5）", text: $viewModel.batteryHoursInput)
+            let minStr = rule?.min.isEmpty == false ? rule!.min : "2"
+            let maxStr = rule?.max.isEmpty == false ? rule!.max : "17"
+            TextField("亮屏续航时长（\(minStr)~\(maxStr) 小时）", text: $viewModel.batteryHoursInput)
                 .font(.subheadline)
                 .keyboardType(.decimalPad)
                 .padding(.horizontal, 12)
                 .frame(height: 36)
                 .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
         case .benchmark:
-            TextField("安兔兔跑分成绩（如 2850000）", text: $viewModel.antutuScoreInput)
-                .font(.subheadline)
-                .keyboardType(.numberPad)
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    TextField("安兔兔", text: $viewModel.antutuScoreInput)
+                        .font(.caption)
+                        .keyboardType(.numberPad)
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    TextField("GeekBench 单核", text: $viewModel.geekBenchSingleInput)
+                        .font(.caption)
+                        .keyboardType(.numberPad)
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                HStack(spacing: 6) {
+                    TextField("GeekBench 多核", text: $viewModel.geekBenchMultiInput)
+                        .font(.caption)
+                        .keyboardType(.numberPad)
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    TextField("3DMark WildLife Extreme", text: $viewModel.threeDMarkScoreInput)
+                        .font(.caption)
+                        .keyboardType(.numberPad)
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
         case .feedback:
             HStack(spacing: 6) {
                 Text("严重程度：")
@@ -397,14 +1096,49 @@ public struct ComposeSheet: View {
         }
     }
 
+    @ViewBuilder
+    private var recommendedTopicBar: some View {
+        let topics = viewModel.recommendedTopicSuggestions()
+        if !topics.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(topics, id: \.self) { tag in
+                        Button {
+                            insertIntoActiveEditor(" #\(tag)# ")
+                        } label: {
+                            Text("#\(tag)#")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Color(.tertiarySystemFill), in: Capsule())
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .scrollEdgeEffectHidden(true)
+        }
+    }
+
+    private func insertIntoActiveEditor(_ text: String) {
+        if !isQuickReply && viewModel.publishKind == .article,
+           let targetBlock = viewModel.articleBlocks.first(where: { $0.id == activeArticleBlockID && !$0.isImage })
+            ?? viewModel.articleBlocks.last(where: { !$0.isImage }) {
+            targetBlock.controller.insert(text)
+        } else {
+            editorController.insert(text)
+        }
+    }
+
     private var toolbarStrip: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
                 if allowsImages {
                     PhotosPicker(selection: $photoItems, maxSelectionCount: 9, matching: .images) {
                         Image(systemName: "photo")
                             .font(.body.weight(.semibold))
-                            .frame(width: 42, height: 42)
+                            .frame(width: 40, height: 40)
                             .contentShape(Circle())
                             .glassEffect(.regular.interactive(), in: .circle)
                             .foregroundStyle(.primary)
@@ -419,7 +1153,7 @@ public struct ComposeSheet: View {
                 } label: {
                     Image(systemName: "face.smiling")
                         .font(.body.weight(.semibold))
-                        .frame(width: 42, height: 42)
+                        .frame(width: 40, height: 40)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: .circle)
                         .foregroundStyle(showEmojiPanel ? Color.accentColor : Color.primary)
@@ -429,7 +1163,7 @@ public struct ComposeSheet: View {
                 .accessibilityLabel("选择表情")
                 .popover(isPresented: $showEmojiPanel, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                     EmojiPickerView(width: 316, height: 276) { name in
-                        editorController.insert(name)
+                        insertIntoActiveEditor(name)
                     }
                     .presentationCompactAdaptation(.popover)
                 }
@@ -441,7 +1175,7 @@ public struct ComposeSheet: View {
                 } label: {
                     Image(systemName: "at")
                         .font(.body.weight(.semibold))
-                        .frame(width: 42, height: 42)
+                        .frame(width: 40, height: 40)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: .circle)
                         .foregroundStyle(showMentionUserPopover ? Color.accentColor : Color.primary)
@@ -451,7 +1185,7 @@ public struct ComposeSheet: View {
                 .accessibilityLabel("提及用户")
                 .popover(isPresented: $showMentionUserPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                     ComposeMentionPickerPopover(kind: .user) { insertion in
-                        editorController.insert(insertion)
+                        insertIntoActiveEditor(insertion)
                         showMentionUserPopover = false
                     }
                     .presentationCompactAdaptation(.popover)
@@ -464,7 +1198,7 @@ public struct ComposeSheet: View {
                 } label: {
                     Image(systemName: "number")
                         .font(.body.weight(.semibold))
-                        .frame(width: 42, height: 42)
+                        .frame(width: 40, height: 40)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: .circle)
                         .foregroundStyle(showMentionTopicPopover ? Color.accentColor : Color.primary)
@@ -474,65 +1208,127 @@ public struct ComposeSheet: View {
                 .accessibilityLabel("插入话题")
                 .popover(isPresented: $showMentionTopicPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                     ComposeMentionPickerPopover(kind: .topic) { insertion in
-                        editorController.insert(insertion)
+                        insertIntoActiveEditor(insertion)
                         showMentionTopicPopover = false
                     }
                     .presentationCompactAdaptation(.popover)
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if !isQuickReply {
-                    Menu {
-                        ForEach(ComposeViewModel.ProductSubTabOption.allCases) { opt in
-                            Button {
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    viewModel.subTabOption = opt
+                    if viewModel.targetKind == .product && viewModel.publishKind == .feed {
+                        let subOptions = viewModel.availableProductSubTabOptions
+                        Menu {
+                            ForEach(subOptions) { opt in
+                                Button {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        viewModel.subTabOption = opt
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text(viewModel.subTabTitle(for: opt))
+                                        if viewModel.subTabOption == opt {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
                                 }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "tag")
+                                    .font(.caption2.weight(.semibold))
+                                Text(viewModel.subTabTitle(for: viewModel.subTabOption))
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 36)
+                            .contentShape(Capsule())
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                            .foregroundStyle(viewModel.subTabOption == .none ? Color.secondary : Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                        .contentShape(Capsule())
+                    }
+
+                    Menu {
+                        Section("可见范围") {
+                            Button {
+                                viewModel.isSelfOnly = false
                             } label: {
                                 HStack {
-                                    Text(opt.title)
-                                    if viewModel.subTabOption == opt {
-                                        Image(systemName: "checkmark")
+                                    Text("所有人可见")
+                                    if !viewModel.isSelfOnly { Image(systemName: "checkmark") }
+                                }
+                            }
+                            Button {
+                                viewModel.isSelfOnly = true
+                            } label: {
+                                HStack {
+                                    Text("仅自己可见")
+                                    if viewModel.isSelfOnly { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+
+                        Section("内容声明") {
+                            ForEach([(0, "无需声明"), (1, "内容原创"), (2, "原创，禁止转载"), (3, "内容转载")], id: \.0) { code, label in
+                                Button {
+                                    viewModel.originalType = code
+                                } label: {
+                                    HStack {
+                                        Text(label)
+                                        if viewModel.originalType == code { Image(systemName: "checkmark") }
                                     }
                                 }
                             }
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "tag")
-                                .font(.caption2.weight(.semibold))
-                            Text(viewModel.subTabOption.title)
-                                .font(.caption.weight(.semibold))
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
-                        .contentShape(Capsule())
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .foregroundStyle(viewModel.subTabOption == .none ? Color.secondary : Color.accentColor)
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Capsule())
 
-                    Button {
-                        withAnimation(.snappy(duration: 0.18)) {
-                            viewModel.isSelfOnly.toggle()
+                        Section("附加内容") {
+                            Button {
+                                showGoodsPickerPopover = true
+                            } label: {
+                                Label(viewModel.selectedGoodsURL.isEmpty ? "附加好物商品" : "更换好物商品", systemImage: "bag")
+                            }
+                            Button {
+                                showDyhPickerPopover = true
+                                Task { await viewModel.loadEditableDyhsIfNeeded() }
+                            } label: {
+                                Label(viewModel.selectedDyhID.isEmpty ? "发布到看看号" : "更换看看号", systemImage: "newspaper")
+                            }
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: viewModel.isSelfOnly ? "lock.fill" : "globe")
+                            Image(systemName: viewModel.isSelfOnly ? "lock.fill" : "slider.horizontal.3")
                                 .font(.caption2.weight(.semibold))
-                            Text(viewModel.isSelfOnly ? "仅自己" : "公开")
+                            Text(viewModel.isSelfOnly ? "仅自己" : (viewModel.originalType > 0 ? viewModel.declarationLabel : "更多"))
                                 .font(.caption.weight(.semibold))
                         }
                         .padding(.horizontal, 10)
                         .frame(height: 36)
                         .contentShape(Capsule())
                         .glassEffect(.regular.interactive(), in: .capsule)
-                        .foregroundStyle(viewModel.isSelfOnly ? Color.orange : Color.secondary)
+                        .foregroundStyle((viewModel.isSelfOnly || viewModel.originalType > 0) ? Color.accentColor : Color.secondary)
                     }
                     .buttonStyle(.plain)
                     .contentShape(Capsule())
+                    .popover(isPresented: $showGoodsPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                        ComposeGoodsPickerPopover(appState: appState) { title, url in
+                            viewModel.selectedGoodsTitle = title
+                            viewModel.selectedGoodsURL = url
+                            showGoodsPickerPopover = false
+                        }
+                        .presentationCompactAdaptation(.popover)
+                    }
+                    .popover(isPresented: $showDyhPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                        ComposeDyhPickerPopover(viewModel: viewModel) { id, title in
+                            viewModel.selectedDyhID = id
+                            viewModel.selectedDyhTitle = title
+                            showDyhPickerPopover = false
+                        }
+                        .presentationCompactAdaptation(.popover)
+                    }
                 }
             }
         }
@@ -627,10 +1423,6 @@ private struct ComposeMentionPickerPopover: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 8)
                                     .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                    }
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -660,10 +1452,6 @@ private struct ComposeMentionPickerPopover: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 10)
                                     .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                    }
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -700,5 +1488,395 @@ private struct ComposeMentionPickerPopover: View {
                 isSearching = false
             }
         }
+    }
+}
+
+private struct ComposeTargetPickerPopover: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case tag = "话题"
+        case product = "数码"
+        case apk = "应用"
+
+        var id: String { rawValue }
+    }
+
+    let currentKind: ComposeTargetKind?
+    let onSelect: (ComposeTargetKind, String, String, String, [ProductSubTabMetadata], Bool) -> Void
+    let onClear: () -> Void
+
+    @State private var selectedTab: Tab = .tag
+    @State private var keyword = ""
+    @State private var topics: [TopicItem] = []
+    @State private var products: [ProductItem] = []
+    @State private var apps: [AppItem] = []
+    @State private var isSearching = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Picker("板块类型", selection: $selectedTab) {
+                ForEach(Tab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                TextField("搜索\(selectedTab.rawValue)…", text: $keyword)
+                    .font(.subheadline)
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                if currentKind != nil {
+                    Button("不关联") { onClear() }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color(.tertiarySystemFill), in: Capsule())
+            .padding(.horizontal, 12)
+
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    if isSearching {
+                        ProgressView().padding(.vertical, 28)
+                    } else if keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("输入名称搜索\(selectedTab.rawValue)板块")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 28)
+                    } else {
+                        switch selectedTab {
+                        case .tag:
+                            ForEach(topics) { item in
+                                Button {
+                                    onSelect(.tag, item.title, item.title, item.logo, [], item.allowRate || item.openRate)
+                                } label: {
+                                    HStack {
+                                        Text("#\(item.title)#")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        Spacer()
+                                        Text("\(Formatting.count(item.feedNum)) 动态")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(10)
+                                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        case .product:
+                            ForEach(products) { item in
+                                Button {
+                                    onSelect(.product, item.id, item.title, item.logo, item.subTabs, item.allowRate)
+                                } label: {
+                                    HStack {
+                                        Text(item.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        Spacer()
+                                        if !item.priceText.isEmpty {
+                                            Text(item.priceText)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(10)
+                                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        case .apk:
+                            ForEach(apps) { item in
+                                Button {
+                                    onSelect(.apk, item.id, item.title, item.logo, [], item.allowRating)
+                                } label: {
+                                    HStack {
+                                        Text(item.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        Spacer()
+                                        if !item.score.isEmpty {
+                                            Text("\(item.score)分")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(10)
+                                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+            .scrollEdgeEffectHidden(true)
+        }
+        .frame(width: 316, height: 300, alignment: .top)
+        .onAppear {
+            switch currentKind {
+            case .product: selectedTab = .product
+            case .apk: selectedTab = .apk
+            default: selectedTab = .tag
+            }
+        }
+        .task(id: "\(selectedTab.rawValue)|\(keyword)") {
+            let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                topics = []; products = []; apps = []; isSearching = false
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            isSearching = true
+            switch selectedTab {
+            case .tag:
+                topics = (try? await API.searchTags(keyword: trimmed)) ?? []
+            case .product:
+                let raw = (try? await API.search(keyword: trimmed, type: "product", page: 1)) ?? []
+                products = raw.map { ProductItem(json: $0) }.filter { !$0.id.isEmpty && !$0.title.isEmpty }
+            case .apk:
+                let raw = (try? await API.search(keyword: trimmed, type: "apk", page: 1)) ?? []
+                apps = raw.map { AppItem(json: $0) }.filter { !$0.id.isEmpty && !$0.title.isEmpty }
+            }
+            if !Task.isCancelled { isSearching = false }
+        }
+    }
+}
+
+private struct ComposeGoodsPickerPopover: View {
+    let appState: AppState
+    let onPick: (String, String) -> Void
+
+    @State private var keyword = ""
+    @State private var items: [FeedGoodsPreparedItem] = []
+    @State private var isSearching = false
+    @State private var isPreparing = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                TextField("搜索商品名称或粘贴商品链接…", text: $keyword)
+                    .font(.subheadline)
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Color(.tertiarySystemFill), in: Capsule())
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    if isSearching || isPreparing {
+                        ProgressView().padding(.vertical, 28)
+                    } else if items.isEmpty {
+                        Text(keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "输入好物名称搜索" : "未找到匹配商品")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 28)
+                    } else {
+                        ForEach(items) { item in
+                            Button {
+                                Task { await choose(item) }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        let meta = [item.mallTitle, item.price.isEmpty ? "" : "¥\(item.price)"].filter { !$0.isEmpty }.joined(separator: " · ")
+                                        if !meta.isEmpty {
+                                            Text(meta)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(10)
+                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+            .scrollEdgeEffectHidden(true)
+        }
+        .frame(width: 316, height: 280, alignment: .top)
+        .task(id: keyword) {
+            let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                items = []; isSearching = false
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            isSearching = true
+            items = (try? await API.searchGoods(keyword: trimmed)) ?? []
+            if !Task.isCancelled { isSearching = false }
+        }
+    }
+
+    private func choose(_ item: FeedGoodsPreparedItem) async {
+        guard !isPreparing else { return }
+        isPreparing = true
+        defer { isPreparing = false }
+        do {
+            if item.isMallGoods {
+                let sourceURL = item.mallURL.isEmpty ? item.url : item.mallURL
+                let prepared = try await API.prepareGoods(url: sourceURL)
+                let resolvedTitle = prepared.title.isEmpty ? item.title : prepared.title
+                onPick(resolvedTitle, prepared.url)
+            } else {
+                onPick(item.title, item.url)
+            }
+        } catch {
+            appState.showToast(error.localizedDescription)
+        }
+    }
+}
+
+private struct ComposeDyhPickerPopover: View {
+    @Bindable var viewModel: ComposeViewModel
+    let onSelect: (String, String) -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 6) {
+                Button {
+                    onSelect("", "")
+                } label: {
+                    HStack {
+                        Text("不发布到看看号")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        if viewModel.selectedDyhID.isEmpty {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .padding(10)
+                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                if viewModel.isLoadingDyhs {
+                    ProgressView().padding(.vertical, 20)
+                } else {
+                    ForEach(viewModel.editableDyhs) { dyh in
+                        Button {
+                            onSelect(dyh.id, dyh.title)
+                        } label: {
+                            HStack {
+                                Text(dyh.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                if viewModel.selectedDyhID == dyh.id {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .padding(10)
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(12)
+        }
+        .scrollEdgeEffectHidden(true)
+        .frame(width: 280, height: 240, alignment: .top)
+    }
+}
+
+private struct ComposeErshouPickerPopover: View {
+    @Bindable var viewModel: ComposeViewModel
+    let onPick: (SecondHandCategoryItem) -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("选择闲置分类/机型")
+                .font(.subheadline.weight(.semibold))
+                .padding(.top, 12)
+
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    if viewModel.isLoadingSecondHand && viewModel.secondHandBrands.isEmpty {
+                        ProgressView().padding(.vertical, 24)
+                    } else if !viewModel.secondHandProducts.isEmpty {
+                        Button("← 返回品牌分类") {
+                            viewModel.secondHandProducts = []
+                            viewModel.selectedSecondHandBrandID = ""
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 4)
+
+                        ForEach(viewModel.secondHandProducts) { item in
+                            Button {
+                                onPick(item)
+                            } label: {
+                                HStack {
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                }
+                                .padding(10)
+                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } else {
+                        ForEach(viewModel.secondHandBrands) { brand in
+                            Button {
+                                Task { await viewModel.selectSecondHandBrand(brand) }
+                            } label: {
+                                HStack {
+                                    Text(brand.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(10)
+                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+            .scrollEdgeEffectHidden(true)
+        }
+        .frame(width: 300, height: 280, alignment: .top)
     }
 }

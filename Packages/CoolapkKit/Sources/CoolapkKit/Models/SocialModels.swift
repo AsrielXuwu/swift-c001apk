@@ -335,6 +335,7 @@ public struct AppItem: Identifiable, Hashable, Sendable {
     public var updateFlag: String
     public var screenshots: [String]
     public var changelog: String
+    public var allowRating: Bool
 
     public init(json: JSON) {
         id = [json.id.identifier, json.entityId.identifier, json.aid.identifier]
@@ -366,6 +367,11 @@ public struct AppItem: Identifiable, Hashable, Sendable {
             .split(separator: ",")
             .map { coolapkNormalizedURL(String($0)) }
             .filter { !$0.isEmpty }
+        if json.allow_rating.exists || json.allowRating.exists {
+            allowRating = json.allow_rating.bool || json.allow_rating.int > 0 || json.allowRating.bool || json.allowRating.int > 0
+        } else {
+            allowRating = true
+        }
     }
 }
 
@@ -690,6 +696,8 @@ public struct ProductItem: Identifiable, Hashable, Sendable {
     public var ownerScore: String
     public var ratingTotalNum: Int
     public var isWished: Bool
+    public var subTabs: [ProductSubTabMetadata]
+    public var allowRate: Bool
 
     public init(json: JSON) {
         id = json.id.exists ? json.id.identifier : json.entityId.identifier
@@ -769,6 +777,23 @@ public struct ProductItem: Identifiable, Hashable, Sendable {
             json.star_total_count.int
         ].first { $0 > 0 } ?? 0
         isWished = json.userAction.wish.bool || json.userAction.wish.int > 0
+
+        let rawSubTabs = !json.subTab.array.isEmpty ? json.subTab.array : json.sub_tab.array
+        var parsedSubTabs: [ProductSubTabMetadata] = []
+        var seenSubTabIDs = Set<String>()
+        for entry in rawSubTabs {
+            let meta = ProductSubTabMetadata(json: entry)
+            guard !meta.pageName.isEmpty, !meta.title.isEmpty, seenSubTabIDs.insert(meta.pageName).inserted else {
+                continue
+            }
+            parsedSubTabs.append(meta)
+        }
+        subTabs = parsedSubTabs
+        if json.allow_rate.exists || json.open_rate.exists {
+            allowRate = json.allow_rate.bool || json.allow_rate.int > 0 || json.open_rate.bool || json.open_rate.int > 0
+        } else {
+            allowRate = true
+        }
     }
 }
 
@@ -777,6 +802,7 @@ public struct TopicItem: Identifiable, Hashable, Sendable {
     public var title: String
     public var description: String
     public var logo: String
+    public var url: String
     public var feedNum: Int
     public var followNum: Int
     public var hotNum: Int
@@ -788,6 +814,11 @@ public struct TopicItem: Identifiable, Hashable, Sendable {
     public var ratingScore: String
     public var ratingTotalNum: Int
     public var ratingDimensions: [FeedRatingDimension]
+    public var allowRate: Bool
+    public var openRate: Bool
+    public var allowRateDevice: Bool
+    public var allowRateOS: Bool
+    public var bindProductID: String
 
     public static func cleanTitle(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -804,6 +835,7 @@ public struct TopicItem: Identifiable, Hashable, Sendable {
         id = rawID.isEmpty ? "topic-\(cleanT)-\(json.url.string)" : rawID
         description = json.description.string
         logo = coolapkNormalizedURL(json.logo.string.isEmpty ? json.pic.string : json.logo.string)
+        url = json.url.string
         let rawFeedTxt = [
             json.commentnum_txt.string,
             json.feed_comment_num_txt.string,
@@ -855,6 +887,12 @@ public struct TopicItem: Identifiable, Hashable, Sendable {
             json.star_total_count.int
         ].first { $0 > 0 } ?? 0
         ratingDimensions = FeedRatingDimension.parseList(from: json)
+        allowRate = json.allow_rate.bool || json.allow_rate.int > 0
+        openRate = json.open_rate.bool || json.open_rate.int > 0
+        allowRateDevice = json.allow_rate_device.bool || json.allow_rate_device.int > 0
+        allowRateOS = json.allow_rate_os.bool || json.allow_rate_os.int > 0
+        bindProductID = [json.bind_product_id.identifier, json.bindProductId.identifier]
+            .first { !$0.isEmpty && $0 != "0" } ?? ""
     }
 
     private static func parseCompactCount(_ raw: String) -> Int {
@@ -1378,5 +1416,357 @@ public struct ProductCategoryGroup: Identifiable, Hashable, Sendable {
         self.title = title
         self.logo = logo
         self.items = items
+    }
+}
+
+public struct ProductSubTabBounds: Hashable, Sendable, Codable {
+    public var min: String
+    public var max: String
+
+    public init(min: String = "", max: String = "") {
+        self.min = min
+        self.max = max
+    }
+
+    public init?(json: JSON) {
+        guard json.isObject else { return nil }
+        let minStr = json.min.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let maxStr = json.max.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !minStr.isEmpty || !maxStr.isEmpty else { return nil }
+        self.min = minStr
+        self.max = maxStr
+    }
+
+    public var minValue: Double? { Double(min) }
+    public var maxValue: Double? { Double(max) }
+}
+
+public struct ProductSubTabRule: Hashable, Sendable, Codable {
+    public var min: String
+    public var max: String
+    public var antutuScore: ProductSubTabBounds?
+    public var geekBenchSingleScore: ProductSubTabBounds?
+    public var geekBenchMultiScore: ProductSubTabBounds?
+    public var threeDMarkScore: ProductSubTabBounds?
+
+    public init(
+        min: String = "",
+        max: String = "",
+        antutuScore: ProductSubTabBounds? = nil,
+        geekBenchSingleScore: ProductSubTabBounds? = nil,
+        geekBenchMultiScore: ProductSubTabBounds? = nil,
+        threeDMarkScore: ProductSubTabBounds? = nil
+    ) {
+        self.min = min
+        self.max = max
+        self.antutuScore = antutuScore
+        self.geekBenchSingleScore = geekBenchSingleScore
+        self.geekBenchMultiScore = geekBenchMultiScore
+        self.threeDMarkScore = threeDMarkScore
+    }
+
+    public init?(json: JSON) {
+        guard json.isObject else { return nil }
+        let minStr = json.min.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let maxStr = json.max.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let antutu = ProductSubTabBounds(json: json.antutu_score.exists ? json.antutu_score : json.antutuScore)
+        let gbSingle = ProductSubTabBounds(json: json.geek_bench_single_score.exists ? json.geek_bench_single_score : json.geekBenchSingleScore)
+        let gbMulti = ProductSubTabBounds(json: json.geek_bench_multi_score.exists ? json.geek_bench_multi_score : json.geekBenchMultiScore)
+        let markNode = json.dictionary["3d_mark_score"] ?? json.threeDMarkScore
+        let threeD = ProductSubTabBounds(json: markNode)
+        guard !minStr.isEmpty || !maxStr.isEmpty || antutu != nil || gbSingle != nil || gbMulti != nil || threeD != nil else {
+            return nil
+        }
+        self.min = minStr
+        self.max = maxStr
+        self.antutuScore = antutu
+        self.geekBenchSingleScore = gbSingle
+        self.geekBenchMultiScore = gbMulti
+        self.threeDMarkScore = threeD
+    }
+}
+
+public struct ProductSubTabMetadata: Identifiable, Hashable, Sendable, Codable {
+    public var id: String { pageName }
+    public var pageName: String
+    public var title: String
+    public var isSubtab: Int
+    public var isOpen: Bool
+    public var rule: ProductSubTabRule?
+
+    public init(
+        pageName: String,
+        title: String,
+        isSubtab: Int = 1,
+        isOpen: Bool = true,
+        rule: ProductSubTabRule? = nil
+    ) {
+        self.pageName = pageName
+        self.title = title
+        self.isSubtab = isSubtab
+        self.isOpen = isOpen
+        self.rule = rule
+    }
+
+    public init(json: JSON) {
+        self.pageName = (json.page_name.string.isEmpty ? json.pageName.string : json.page_name.string)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = json.title.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if json.is_subtab.exists || json.isSubtab.exists {
+            self.isSubtab = json.is_subtab.exists ? json.is_subtab.int : json.isSubtab.int
+        } else {
+            self.isSubtab = 1
+        }
+        if json.is_open.exists || json.isOpen.exists {
+            self.isOpen = json.is_open.bool || json.is_open.int > 0 || json.isOpen.bool || json.isOpen.int > 0
+        } else {
+            self.isOpen = true
+        }
+        let ruleNode = json.rule.exists ? json.rule : json.subTabRule
+        self.rule = ProductSubTabRule(json: ruleNode)
+    }
+}
+
+public struct PagePublishMetadata: Hashable, Sendable, Codable {
+    public var fabTargetNode: String
+    public var cardPageName: String
+    public var pageTitle: String
+    public var fabTitle: String
+    public var fabURL: String
+    public var filterTag: String
+    public var orTagKeywords: String
+    public var dyhID: String
+    public var isErshouPage: Bool
+
+    public init(
+        fabTargetNode: String = "",
+        cardPageName: String = "",
+        pageTitle: String = "",
+        fabTitle: String = "",
+        fabURL: String = "",
+        filterTag: String = "",
+        orTagKeywords: String = "",
+        dyhID: String = "",
+        isErshouPage: Bool = false
+    ) {
+        self.fabTargetNode = fabTargetNode
+        self.cardPageName = cardPageName
+        self.pageTitle = pageTitle
+        self.fabTitle = fabTitle
+        self.fabURL = fabURL
+        self.filterTag = filterTag
+        self.orTagKeywords = orTagKeywords
+        self.dyhID = dyhID
+        self.isErshouPage = isErshouPage
+    }
+
+    public mutating func merge(_ other: PagePublishMetadata) {
+        if fabTargetNode.isEmpty { fabTargetNode = other.fabTargetNode }
+        if cardPageName.isEmpty { cardPageName = other.cardPageName }
+        if pageTitle.isEmpty { pageTitle = other.pageTitle }
+        if fabTitle.isEmpty { fabTitle = other.fabTitle }
+        if fabURL.isEmpty { fabURL = other.fabURL }
+        if filterTag.isEmpty { filterTag = other.filterTag }
+        if orTagKeywords.isEmpty { orTagKeywords = other.orTagKeywords }
+        if dyhID.isEmpty { dyhID = other.dyhID }
+        if other.isErshouPage { isErshouPage = true }
+    }
+}
+
+public struct TopicRecommendationRule: Hashable, Sendable, Codable {
+    public var nodeType: String
+    public var nodeName: String
+    public var keyword: String
+    public var topics: [String]
+
+    public init(nodeType: String, nodeName: String, keyword: String, topics: [String]) {
+        self.nodeType = nodeType
+        self.nodeName = nodeName
+        self.keyword = keyword
+        self.topics = topics
+    }
+}
+
+public struct TopicRecommendationConfig: Hashable, Sendable, Codable {
+    public var recommended: [String]
+    public var rules: [TopicRecommendationRule]
+
+    public init(recommended: [String] = [], rules: [TopicRecommendationRule] = []) {
+        self.recommended = recommended
+        self.rules = rules
+    }
+}
+
+public struct SecondHandCategoryItem: Identifiable, Hashable, Sendable {
+    public let id: String
+    public var title: String
+    public var logo: String
+    public var url: String
+    public var typeID: String
+    public var productID: String
+
+    public init(json: JSON) {
+        let rawID = [json.id.identifier, json.entityId.identifier, json.product_id.identifier, json.ershou_product_id.identifier]
+            .first { !$0.isEmpty && $0 != "0" } ?? ""
+        title = json.title.string.isEmpty ? json.name.string : json.title.string
+        logo = coolapkNormalizedURL(json.logo.string.isEmpty ? json.pic.string : json.logo.string)
+        url = json.url.string
+        typeID = [json.ershou_type_id.identifier, json.type_id.identifier, json.type.identifier]
+            .first { !$0.isEmpty && $0 != "0" } ?? ""
+        productID = [json.ershou_product_id.identifier, json.product_id.identifier, rawID]
+            .first { !$0.isEmpty && $0 != "0" } ?? ""
+        id = rawID.isEmpty ? "es-\(title)-\(url)" : rawID
+    }
+}
+
+public struct FeedGoodsPreparedItem: Identifiable, Hashable, Sendable {
+    public let id: String
+    public var title: String
+    public var price: String
+    public var cover: String
+    public var url: String
+    public var mallURL: String
+    public var mallTitle: String
+    public var isMallGoods: Bool
+
+    public init(json: JSON) {
+        id = [json.id.identifier, json.goods_id.identifier, json.union_item_id.identifier, json.url.string]
+            .first { !$0.isEmpty && $0 != "0" } ?? UUID().uuidString
+        title = [json.goods_title.string, json.title.string].first { !$0.isEmpty } ?? ""
+        let p = json.goods_price.string.isEmpty ? json.goods_promo_price.string : json.goods_price.string
+        price = p
+        cover = coolapkNormalizedURL(json.goods_pic.string.isEmpty ? json.pic.string : json.goods_pic.string)
+        let directURL = json.url.string
+        let fallbackMallURL = [json.goods_url.string, json.goods_buy_url.string].first { !$0.isEmpty } ?? ""
+        mallURL = fallbackMallURL
+        url = directURL.isEmpty ? fallbackMallURL : directURL
+        isMallGoods = json.entityType.string.lowercased() == "pear_goods" || directURL.isEmpty
+        mallTitle = json.mall_title.string
+    }
+}
+
+public enum FeedPublishKind: String, CaseIterable, Hashable, Sendable, Codable {
+    case feed
+    case article
+    case rating
+    case ershou
+    case comment
+    case answer
+}
+
+public struct FeedRatingDraft: Hashable, Sendable, Codable {
+    public var score: Int
+    public var buyStatus: Bool
+    public var commentGood: String
+    public var commentGeneral: String
+    public var commentBad: String
+
+    public init(
+        score: Int = 5,
+        buyStatus: Bool = true,
+        commentGood: String = "",
+        commentGeneral: String = "",
+        commentBad: String = ""
+    ) {
+        self.score = score
+        self.buyStatus = buyStatus
+        self.commentGood = commentGood
+        self.commentGeneral = commentGeneral
+        self.commentBad = commentBad
+    }
+}
+
+public struct FeedSecondHandDraft: Hashable, Sendable, Codable {
+    public var productTitle: String
+    public var price: String
+    public var isFaceDeal: Bool
+    public var dealType: Int
+    public var ershouTypeID: String
+    public var ershouProductID: String
+    public var productConfigData: String
+    public var linkURL: String
+    public var city: String
+    public var province: String
+
+    public init(
+        productTitle: String = "",
+        price: String = "",
+        isFaceDeal: Bool = false,
+        dealType: Int = 1,
+        ershouTypeID: String = "",
+        ershouProductID: String = "",
+        productConfigData: String = "",
+        linkURL: String = "",
+        city: String = "",
+        province: String = ""
+    ) {
+        self.productTitle = productTitle
+        self.price = price
+        self.isFaceDeal = isFaceDeal
+        self.dealType = dealType
+        self.ershouTypeID = ershouTypeID
+        self.ershouProductID = ershouProductID
+        self.productConfigData = productConfigData
+        self.linkURL = linkURL
+        self.city = city
+        self.province = province
+    }
+}
+
+public struct FeedPublishRequest: Hashable, Sendable {
+    public var kind: FeedPublishKind
+    public var message: String
+    public var pictures: [String]
+    public var publishStatus: String
+    public var targetType: String
+    public var targetID: String
+    public var subTabID: String
+    public var subTabData: String
+    public var largeCover: Bool
+    public var messageTitle: String
+    public var messageCover: String
+    public var originalType: Int
+    public var extraURL: String
+    public var dyhID: String
+    public var questionID: String
+    public var rating: FeedRatingDraft?
+    public var secondHand: FeedSecondHandDraft?
+
+    public init(
+        kind: FeedPublishKind = .feed,
+        message: String,
+        pictures: [String] = [],
+        publishStatus: String = "0",
+        targetType: String = "",
+        targetID: String = "",
+        subTabID: String = "",
+        subTabData: String = "",
+        largeCover: Bool = false,
+        messageTitle: String = "",
+        messageCover: String = "",
+        originalType: Int = 0,
+        extraURL: String = "",
+        dyhID: String = "",
+        questionID: String = "",
+        rating: FeedRatingDraft? = nil,
+        secondHand: FeedSecondHandDraft? = nil
+    ) {
+        self.kind = kind
+        self.message = message
+        self.pictures = pictures
+        self.publishStatus = publishStatus
+        self.targetType = targetType
+        self.targetID = targetID
+        self.subTabID = subTabID
+        self.subTabData = subTabData
+        self.largeCover = largeCover
+        self.messageTitle = messageTitle
+        self.messageCover = messageCover
+        self.originalType = originalType
+        self.extraURL = extraURL
+        self.dyhID = dyhID
+        self.questionID = questionID
+        self.rating = rating
+        self.secondHand = secondHand
     }
 }

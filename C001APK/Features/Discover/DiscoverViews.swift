@@ -205,11 +205,31 @@ public struct TopicDetailView: View {
                     }
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                FloatingPublishButton(accessibilityLabel: "在话题中发布") {
+                    if appState.accounts.isLoggedIn {
+                        let currentTopic = topic ?? appState.cachedTopicDetail(tag: tag)
+                        appState.composeMode = .contextualFeed(
+                            ComposeContextResolver.forTopic(
+                                tag: tag,
+                                topic: currentTopic,
+                                activeTab: selectedTabItem,
+                                allTabs: activeTabs
+                            )
+                        )
+                    } else {
+                        appState.showLoginSheet = true
+                    }
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
+            }
             .bottomCategoryWheel(
                 items: activeTabs,
                 selection: selectedTabItem,
                 titleProvider: \.title,
                 isEdgeMinimized: headerScroll.isWheelEdgeMinimized,
+                bottomInset: 70,
                 onSelect: { option in
                     pagerAligner.clear()
                     activeTabID = option.id
@@ -964,11 +984,32 @@ public struct ProductDetailView: View {
                     }
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                FloatingPublishButton(accessibilityLabel: "在数码设备页发布") {
+                    if appState.accounts.isLoggedIn {
+                        let currentProduct = product ?? appState.cachedProductDetail(id: productID)
+                        appState.composeMode = .contextualFeed(
+                            ComposeContextResolver.forProduct(
+                                productID: productID,
+                                initialTitle: initialTitle,
+                                product: currentProduct,
+                                selectedChipTitle: selectedChip.title,
+                                selectedChipID: selectedChip.id
+                            )
+                        )
+                    } else {
+                        appState.showLoginSheet = true
+                    }
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
+            }
             .bottomCategoryWheel(
                 items: activeChips,
                 selection: selectedChip,
                 titleProvider: \.title,
                 isEdgeMinimized: headerScroll.isWheelEdgeMinimized,
+                bottomInset: 70,
                 onSelect: { chip in
                     pagerAligner.clear()
                     activeTabID = chip.id
@@ -1928,6 +1969,24 @@ public struct AppDetailView: View {
                     .accessibilityLabel("排序方式")
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                FloatingPublishButton(accessibilityLabel: "发布应用评价") {
+                    if appState.accounts.isLoggedIn {
+                        let currentApp = app ?? appState.cachedAppDetail(id: appID)
+                        appState.composeMode = .contextualFeed(
+                            ComposeContextResolver.forApp(
+                                appID: effectiveCommentAppID,
+                                initialTitle: initialTitle,
+                                app: currentApp
+                            )
+                        )
+                    } else {
+                        appState.showLoginSheet = true
+                    }
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
+            }
             .onAppear {
                 if app == nil, let cached = appState.cachedAppDetail(id: appID) {
                     app = cached
@@ -2197,6 +2256,24 @@ public struct DyhDetailView: View {
                     }
                     .accessibilityLabel("搜索看看号")
                 }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                FloatingPublishButton(accessibilityLabel: "发布到看看号") {
+                    if appState.accounts.isLoggedIn {
+                        let currentDyh = dyh ?? appState.cachedDyhDetail(id: dyhID)
+                        appState.composeMode = .contextualFeed(
+                            ComposeContextResolver.forDyh(
+                                dyhID: dyhID,
+                                initialTitle: initialTitle,
+                                dyh: currentDyh
+                            )
+                        )
+                    } else {
+                        appState.showLoginSheet = true
+                    }
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
             }
             .onAppear {
                 if dyh == nil, let cached = appState.cachedDyhDetail(id: dyhID) {
@@ -3534,6 +3611,7 @@ public struct PageFeedView: View {
     @State private var configVariants: [ProductConfigVariant] = []
     @State private var configProductID: String = ""
     @State private var showConfigCompareSheet = false
+    @State private var pageMetadataByTab: [String: PagePublishMetadata] = [:]
 
     private struct CachedSubTabRecord: Codable {
         let id: String
@@ -3746,6 +3824,26 @@ public struct PageFeedView: View {
                 }
             }
             .animation(.snappy(duration: 0.24), value: !currentSortOptions.isEmpty)
+            .overlay(alignment: .bottomTrailing) {
+                FloatingPublishButton(accessibilityLabel: "在该板块发布") {
+                    if appState.accounts.isLoggedIn {
+                        if let ctx = ComposeContextResolver.forPage(
+                            link: link,
+                            pageTitle: title,
+                            activeTab: subTabs.isEmpty ? nil : activeTab,
+                            metadata: pageMetadataByTab[activeTabKey] ?? pageMetadataByTab[link]
+                        ) {
+                            appState.composeMode = .contextualFeed(ctx)
+                        } else {
+                            appState.composeMode = .newFeed
+                        }
+                    } else {
+                        appState.showLoginSheet = true
+                    }
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
+            }
             .sheet(isPresented: $showConfigCompareSheet) {
                 ProductCompareSheet(
                     productTitle: title.isEmpty ? "版本配置对比" : title,
@@ -3946,7 +4044,9 @@ public struct PageFeedView: View {
             } else if link == "/main/headline" {
                 initial = try await API.headlineFeed(page: 1)
             } else {
-                initial = try await API.linkFeed(link: link, page: 1)
+                let result = try await API.linkFeedWithMetadata(link: link, page: 1)
+                initial = result.rows
+                pageMetadataByTab[link] = result.metadata
             }
             loadedTabs.insert(link)
             let extractedTabs = extractSubTabs(from: initial)
@@ -3961,6 +4061,9 @@ public struct PageFeedView: View {
                     }
                     if let existingIdx {
                         let firstTab = resolvedTabs[existingIdx]
+                        if let rootMeta = pageMetadataByTab[link] {
+                            pageMetadataByTab[firstTab.id] = rootMeta
+                        }
                         Self.saveCachedSubTabs(resolvedTabs, for: link)
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                             subTabs = resolvedTabs
@@ -3997,6 +4100,9 @@ public struct PageFeedView: View {
                             style: ""
                         )
                         resolvedTabs.insert(originTab, at: 0)
+                        if let rootMeta = pageMetadataByTab[link] {
+                            pageMetadataByTab[originTab.id] = rootMeta
+                        }
                         Self.saveCachedSubTabs(resolvedTabs, for: link)
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                             subTabs = resolvedTabs
@@ -4080,7 +4186,9 @@ public struct PageFeedView: View {
             if effectiveURL == "/main/headline" {
                 fetched = try await API.headlineFeed(page: 1)
             } else {
-                fetched = try await API.linkFeed(link: effectiveURL, page: 1)
+                let result = try await API.linkFeedWithMetadata(link: effectiveURL, page: 1)
+                fetched = result.rows
+                pageMetadataByTab[tabID] = result.metadata
             }
             let filtered = applySortExtraction(fetched, for: tabID)
             rowsByTab[tabID] = filtered
@@ -4258,6 +4366,19 @@ public struct CoolPicView: View {
                         }
                     )
                 }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                FloatingPublishButton(accessibilityLabel: "发布酷图") {
+                    if appState.accounts.isLoggedIn {
+                        appState.composeMode = .contextualFeed(
+                            ComposeContextResolver.forCoolPic(tag: initialTag)
+                        )
+                    } else {
+                        appState.showLoginSheet = true
+                    }
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
             }
             .onChange(of: scrolledSort) { _, newValue in
                 if let newValue, newValue != sortType {

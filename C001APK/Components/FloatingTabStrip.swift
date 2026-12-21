@@ -1348,6 +1348,7 @@ private struct BottomCategoryWheelModifier<Item: Identifiable & Hashable>: ViewM
     let selection: Item?
     let titleProvider: (Item) -> String
     let isEdgeMinimized: Bool
+    let bottomInset: CGFloat
     let onSelect: (Item) -> Void
     let onReselect: ((Item) -> Void)?
     let onExpandFromEdge: (() -> Void)?
@@ -1397,7 +1398,7 @@ private struct BottomCategoryWheelModifier<Item: Identifiable & Hashable>: ViewM
                             onMinimizeToEdge: onMinimizeToEdge
                         )
                         .padding(.trailing, 16)
-                        .padding(.bottom, 12)
+                        .padding(.bottom, bottomInset)
                         .transition(
                             .opacity
                                 .combined(with: .scale(scale: 0.84, anchor: .bottomTrailing))
@@ -1410,6 +1411,40 @@ private struct BottomCategoryWheelModifier<Item: Identifiable & Hashable>: ViewM
     }
 }
 
+public struct FloatingPublishButton: View {
+    public let accessibilityLabel: String
+    public let isEnabled: Bool
+    public let action: () -> Void
+
+    public init(
+        accessibilityLabel: String = "发布动态",
+        isEnabled: Bool = true,
+        action: @escaping () -> Void
+    ) {
+        self.accessibilityLabel = accessibilityLabel
+        self.isEnabled = isEnabled
+        self.action = action
+    }
+
+    public var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 48, height: 48)
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.45)
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
 public extension View {
     /// Attaches a bottom-right UIKit 120Hz flat vertical category wheel overlay
     /// with full-screen focus dim, smooth cloud insertion/removal, and scroll edge-morphing animations.
@@ -1419,6 +1454,7 @@ public extension View {
         selection: Item?,
         titleProvider: @escaping (Item) -> String,
         isEdgeMinimized: Bool = false,
+        bottomInset: CGFloat = 12,
         onSelect: @escaping (Item) -> Void,
         onReselect: ((Item) -> Void)? = nil,
         onExpandFromEdge: (() -> Void)? = nil,
@@ -1431,6 +1467,7 @@ public extension View {
                 selection: selection,
                 titleProvider: titleProvider,
                 isEdgeMinimized: isEdgeMinimized,
+                bottomInset: bottomInset,
                 onSelect: onSelect,
                 onReselect: onReselect,
                 onExpandFromEdge: onExpandFromEdge,

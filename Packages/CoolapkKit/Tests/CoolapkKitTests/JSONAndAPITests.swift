@@ -40,4 +40,223 @@ final class JSONAndAPITests: XCTestCase {
             XCTFail("Expected feed row")
         }
     }
+
+    func testProductSubTabsTopicCapabilitiesAndAppRatingParsing() throws {
+        let productData = Data("""
+        {
+          "id": 4062,
+          "title": "小米15",
+          "allow_rate": 1,
+          "subTab": [
+            {
+              "page_name": "1",
+              "title": "续航",
+              "is_subtab": 1,
+              "is_open": 1,
+              "rule": {"min": "2", "max": "17"}
+            },
+            {
+              "page_name": "2",
+              "title": "跑分",
+              "is_subtab": 1,
+              "is_open": 1,
+              "rule": {
+                "antutu_score": {"min": "100000", "max": "4000000"},
+                "geek_bench_single_score": {"min": "500", "max": "4000"},
+                "3d_mark_score": {"min": "1000", "max": "15000"}
+              }
+            },
+            {
+              "page_name": "4",
+              "title": "样张",
+              "is_subtab": 1,
+              "is_open": 1
+            }
+          ]
+        }
+        """.utf8)
+        let product = ProductItem(json: try JSON(data: productData))
+        XCTAssertTrue(product.allowRate)
+        XCTAssertEqual(product.subTabs.count, 3)
+        XCTAssertEqual(product.subTabs[0].pageName, "1")
+        XCTAssertEqual(product.subTabs[0].rule?.min, "2")
+        XCTAssertEqual(product.subTabs[0].rule?.max, "17")
+        XCTAssertEqual(product.subTabs[1].rule?.antutuScore?.maxValue, 4_000_000)
+        XCTAssertEqual(product.subTabs[1].rule?.threeDMarkScore?.minValue, 1_000)
+        XCTAssertEqual(product.subTabs[2].title, "样张")
+
+        let topicData = Data("""
+        {
+          "id": 88,
+          "title": "#小米15#",
+          "allow_rate": 1,
+          "open_rate": 1,
+          "bind_product_id": 4062
+        }
+        """.utf8)
+        let topic = TopicItem(json: try JSON(data: topicData))
+        XCTAssertTrue(topic.allowRate)
+        XCTAssertTrue(topic.openRate)
+        XCTAssertEqual(topic.bindProductID, "4062")
+
+        let appData = Data("""
+        {"id": 291821, "title": "酷安", "allow_rating": 0}
+        """.utf8)
+        let app = AppItem(json: try JSON(data: appData))
+        XCTAssertFalse(app.allowRating)
+    }
+
+    func testPagePublishMetadataAndTopicRecommendationsExtraction() throws {
+        let rawItems = try JSON(data: Data("""
+        [
+          {
+            "entityType": "card",
+            "entityTemplate": "configCard",
+            "pageTitle": "小米15摄影专区",
+            "extraDataArr": {
+              "fabTargetNode": "topic-小米15摄影",
+              "cardPageName": "V15_TOPIC_PHOTO"
+            }
+          },
+          {
+            "entityType": "card",
+            "entityTemplate": "fabCard",
+            "title": "发布摄影作品",
+            "url": "#/feed/create?type=tag&tag=小米15摄影"
+          }
+        ]
+        """.utf8)).array
+        let meta = API.extractPagePublishMetadata(
+            from: rawItems,
+            link: "#/feed/ershouList?filterTag=手机&dyhId=12",
+            extra: [:]
+        )
+        XCTAssertEqual(meta.fabTargetNode, "topic-小米15摄影")
+        XCTAssertEqual(meta.cardPageName, "V15_TOPIC_PHOTO")
+        XCTAssertEqual(meta.pageTitle, "小米15摄影专区")
+        XCTAssertEqual(meta.fabTitle, "发布摄影作品")
+        XCTAssertEqual(meta.filterTag, "手机")
+        XCTAssertEqual(meta.dyhID, "12")
+        XCTAssertTrue(meta.isErshouPage)
+
+        let initJSON = try JSON(data: Data("""
+        {
+          "data": [
+            {
+              "entityId": 36839,
+              "extraData": {
+                "default": ["数码好物", "每日一拍"],
+                "7---小米15---续航": ["续航实测"]
+              }
+            }
+          ]
+        }
+        """.utf8))
+        let rec = API.parseTopicRecommendations(from: initJSON)
+        XCTAssertEqual(rec.recommended, ["数码好物", "每日一拍"])
+        XCTAssertEqual(rec.rules.count, 1)
+        XCTAssertEqual(rec.rules[0].nodeType, "7")
+        XCTAssertEqual(rec.rules[0].nodeName, "小米15")
+        XCTAssertEqual(rec.rules[0].keyword, "续航")
+        XCTAssertEqual(rec.rules[0].topics, ["续航实测"])
+    }
+
+    func testBuildCreateFeedFormAcrossPublishModes() throws {
+        // 1. Sample photo subTab "4" with empty tsubdata (must still include tsubid="4")
+        let sampleForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .feed,
+            message: "夜景样张",
+            pictures: ["https://image.coolapk.com/sample1.jpg"],
+            targetType: "product_phone",
+            targetID: "4062",
+            subTabID: "4"
+        ))
+        XCTAssertEqual(sampleForm["type"], "feed")
+        XCTAssertEqual(sampleForm["targetType"], "product_phone")
+        XCTAssertEqual(sampleForm["targetId"], "4062")
+        XCTAssertEqual(sampleForm["tsubid"], "4")
+        XCTAssertNil(sampleForm["tsubdata"])
+
+        // Without pictures, subTab "3"/"4" throws validation error
+        XCTAssertThrowsError(try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .feed,
+            message: "缺图测试",
+            pictures: [],
+            targetType: "product_phone",
+            targetID: "4062",
+            subTabID: "3"
+        )))
+
+        // 2. APK target auto-promotes to comment
+        let apkForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .feed,
+            message: "很好用",
+            targetType: "apk",
+            targetID: "291821"
+        ))
+        XCTAssertEqual(apkForm["type"], "comment")
+        XCTAssertEqual(apkForm["targetType"], "apk")
+        XCTAssertEqual(apkForm["targetId"], "291821")
+
+        // 3. Article mode
+        let articleForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .article,
+            message: "[{\"type\":\"text\",\"message\":\"正文\"}]",
+            targetType: "tag",
+            targetID: "小米15",
+            messageTitle: "图文评测",
+            messageCover: "https://image.coolapk.com/cover.jpg",
+            originalType: 2
+        ))
+        XCTAssertEqual(articleForm["is_html_article"], "1")
+        XCTAssertEqual(articleForm["message_title"], "图文评测")
+        XCTAssertEqual(articleForm["message_cover"], "https://image.coolapk.com/cover.jpg")
+        XCTAssertEqual(articleForm["original_type"], "2")
+
+        // 4. Rating mode
+        let ratingForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .rating,
+            message: "手感不错",
+            targetType: "product_phone",
+            targetID: "4062",
+            rating: FeedRatingDraft(score: 5, buyStatus: true, commentGood: "屏幕细腻")
+        ))
+        XCTAssertEqual(ratingForm["type"], "rating")
+        XCTAssertEqual(ratingForm["rating_score_1"], "5")
+        XCTAssertEqual(ratingForm["buy_status"], "1")
+        XCTAssertEqual(ratingForm["comment_good"], "屏幕细腻")
+
+        // 5. Ershou mode
+        let ershouForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .ershou,
+            message: "箱说全",
+            pictures: ["https://image.coolapk.com/es1.jpg"],
+            targetType: "product_phone",
+            targetID: "4062",
+            secondHand: FeedSecondHandDraft(
+                productTitle: "小米15 16+512",
+                price: "3599",
+                isFaceDeal: true,
+                dealType: 2,
+                ershouProductID: "4062",
+                linkURL: "https://h5.m.goofish.com/item?id=123",
+                city: "上海"
+            )
+        ))
+        XCTAssertEqual(ershouForm["type"], "ershou")
+        XCTAssertEqual(ershouForm["product_title"], "小米15 16+512")
+        XCTAssertEqual(ershouForm["product_price"], "3599")
+        XCTAssertEqual(ershouForm["is_face_deal"], "1")
+        XCTAssertEqual(ershouForm["ershou_product_id"], "4062")
+        XCTAssertEqual(ershouForm["city"], "上海")
+
+        // 6. Answer mode
+        let answerForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .answer,
+            message: "推荐选大内存版",
+            questionID: "75000001"
+        ))
+        XCTAssertEqual(answerForm["type"], "answer")
+        XCTAssertEqual(answerForm["fid"], "75000001")
+    }
 }
