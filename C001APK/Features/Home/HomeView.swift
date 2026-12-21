@@ -223,6 +223,9 @@ public struct HomeView: View {
                     fabState.syncForActivePage(pageID: pageID(for: activeDisplayTab))
                 }
             }
+            .onChange(of: appState.settings.autoExpandCategoryWheelOnScroll) { _, enabled in
+                fabState.syncAutoExpandWheel(enabled, activePageID: pageID(for: activeDisplayTab))
+            }
             .task(id: appState.accounts.accounts.map { "\($0.uid)|\($0.avatar)" }.joined(separator: ",")) {
                 for account in appState.accounts.accounts where !account.avatar.isEmpty {
                     if let cached = ImagePipeline.cachedImageSync(urlString: account.avatar, maxPixelSize: 120)
@@ -248,6 +251,10 @@ public struct HomeView: View {
                 } else {
                     pendingAlignmentTab = nil
                 }
+                fabState.syncAutoExpandWheel(
+                    appState.settings.autoExpandCategoryWheelOnScroll,
+                    activePageID: pageID(for: target)
+                )
             }
             .task(id: "\(appState.isSessionBootstrapped)|\(appState.settings.onboardingCompleted)") {
                 guard appState.isSessionBootstrapped,
@@ -1092,12 +1099,27 @@ struct RootTabsEditorSheet: View {
 @Observable
 private final class HomeFabState {
     var isCollapsed = false
-    var isWheelEdgeMinimized = false
+    var isWheelEdgeMinimized = !SettingsStore.isAutoExpandCategoryWheelEnabled
     var offsetsByPageID: [String: CGFloat] = [:]
     @ObservationIgnored
     private var isAtBottomByPageID: [String: Bool] = [:]
     @ObservationIgnored
     private var manualWheelExpandFloorByPageID: [String: CGFloat] = [:]
+    @ObservationIgnored
+    private var autoExpandWheelOnScroll = SettingsStore.isAutoExpandCategoryWheelEnabled
+
+    func syncAutoExpandWheel(_ enabled: Bool, activePageID: String) {
+        guard autoExpandWheelOnScroll != enabled else { return }
+        autoExpandWheelOnScroll = enabled
+        if enabled {
+            syncForActivePage(pageID: activePageID)
+        } else {
+            manualWheelExpandFloorByPageID.removeAll()
+            if !isWheelEdgeMinimized {
+                isWheelEdgeMinimized = true
+            }
+        }
+    }
 
     func recordScroll(
         pageID: String,
@@ -1117,11 +1139,16 @@ private final class HomeFabState {
         }
 
         if newOffset <= 18 || isAtBottom {
-            manualWheelExpandFloorByPageID[pageID] = (isAtBottom && newOffset > 18) ? newOffset : nil
-            if isWheelEdgeMinimized { isWheelEdgeMinimized = false }
+            if autoExpandWheelOnScroll {
+                manualWheelExpandFloorByPageID[pageID] = (isAtBottom && newOffset > 18) ? newOffset : nil
+                if isWheelEdgeMinimized { isWheelEdgeMinimized = false }
+            } else if !isWheelEdgeMinimized {
+                let nextFloor = (isAtBottom && newOffset > 18) ? newOffset : 0
+                manualWheelExpandFloorByPageID[pageID] = min(manualWheelExpandFloorByPageID[pageID] ?? nextFloor, nextFloor)
+            }
         } else if delta > 0 {
             let canMinimizeFromFloor = manualWheelExpandFloorByPageID[pageID].map { newOffset >= $0 + 28 }
-                ?? (newOffset > 44 && delta > 2)
+                ?? (autoExpandWheelOnScroll ? (newOffset > 44 && delta > 2) : true)
             if canMinimizeFromFloor {
                 manualWheelExpandFloorByPageID[pageID] = nil
                 if !isWheelEdgeMinimized { isWheelEdgeMinimized = true }
@@ -1140,11 +1167,15 @@ private final class HomeFabState {
         if isCollapsed != shouldCollapse {
             isCollapsed = shouldCollapse
         }
-        let shouldMinimizeWheel = (currentOffset > 60) && !atBottom
-        if isWheelEdgeMinimized != shouldMinimizeWheel {
-            isWheelEdgeMinimized = shouldMinimizeWheel
-        }
-        if atBottom && currentOffset > 18 {
+        if autoExpandWheelOnScroll {
+            let shouldMinimizeWheel = (currentOffset > 60) && !atBottom
+            if isWheelEdgeMinimized != shouldMinimizeWheel {
+                isWheelEdgeMinimized = shouldMinimizeWheel
+            }
+            if atBottom && currentOffset > 18 {
+                manualWheelExpandFloorByPageID[pageID] = currentOffset
+            }
+        } else if !isWheelEdgeMinimized {
             manualWheelExpandFloorByPageID[pageID] = currentOffset
         }
     }
@@ -1152,12 +1183,16 @@ private final class HomeFabState {
     func expandForScrollToTop(pageID: String) {
         offsetsByPageID[pageID] = 0
         isAtBottomByPageID[pageID] = false
-        manualWheelExpandFloorByPageID[pageID] = nil
         if isCollapsed {
             isCollapsed = false
         }
-        if isWheelEdgeMinimized {
-            isWheelEdgeMinimized = false
+        if autoExpandWheelOnScroll {
+            manualWheelExpandFloorByPageID[pageID] = nil
+            if isWheelEdgeMinimized {
+                isWheelEdgeMinimized = false
+            }
+        } else {
+            manualWheelExpandFloorByPageID[pageID] = isWheelEdgeMinimized ? nil : 0
         }
     }
 

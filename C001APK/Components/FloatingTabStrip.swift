@@ -2246,12 +2246,18 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
     @ObservationIgnored
     private var activeTab: TabKey?
 
+    @ObservationIgnored
+    private var autoExpandWheelOnScroll: Bool
+
     public init(
         initialHeaderHeight: CGFloat = 100,
         initialStripHeight: CGFloat = 52
     ) {
+        let autoExpand = SettingsStore.isAutoExpandCategoryWheelEnabled
         self.headerHeight = initialHeaderHeight
         self.stripHeight = initialStripHeight
+        self.autoExpandWheelOnScroll = autoExpand
+        self.isWheelEdgeMinimized = !autoExpand
     }
 
     public func activateInitialTab(_ tab: TabKey, replacingPlaceholder: Bool = false) {
@@ -2334,13 +2340,38 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
         let saved = offsetsByTab[tab] ?? 0
         let savedAtBottom = isAtBottomByTab[tab] ?? false
         previousScrollOffsetByTab[tab] = saved
-        wheelManualExpandFloorOffset = savedAtBottom && saved > 18 ? saved : nil
+        if autoExpandWheelOnScroll {
+            wheelManualExpandFloorOffset = savedAtBottom && saved > 18 ? saved : nil
+        } else {
+            wheelManualExpandFloorOffset = isWheelEdgeMinimized ? nil : saved
+        }
         let collapseLimit = max(headerHeight + 24, 160)
         let visualTarget = saved > collapseLimit ? collapseLimit : saved
         withAnimation(.snappy(duration: 0.24)) {
             scrollOffset = visualTarget
             updateNavCollapsed(for: saved, animated: false)
-            isWheelEdgeMinimized = (saved > 60) && !savedAtBottom
+            if autoExpandWheelOnScroll {
+                isWheelEdgeMinimized = (saved > 60) && !savedAtBottom
+            }
+        }
+    }
+
+    public func syncAutoExpandWheel(_ enabled: Bool) {
+        guard autoExpandWheelOnScroll != enabled else { return }
+        autoExpandWheelOnScroll = enabled
+        if enabled {
+            let saved = activeTab.flatMap { offsetsByTab[$0] } ?? scrollOffset
+            let savedAtBottom = activeTab.flatMap { isAtBottomByTab[$0] } ?? false
+            wheelManualExpandFloorOffset = savedAtBottom && saved > 18 ? saved : nil
+            let shouldMinimize = (saved > 60) && !savedAtBottom
+            if isWheelEdgeMinimized != shouldMinimize {
+                isWheelEdgeMinimized = shouldMinimize
+            }
+        } else {
+            wheelManualExpandFloorOffset = nil
+            if !isWheelEdgeMinimized {
+                isWheelEdgeMinimized = true
+            }
         }
     }
 
@@ -2360,16 +2391,21 @@ public final class EntityHeaderScrollCoordinator<TabKey: Hashable> {
 
     private func updateWheelEdgeMinimized(offset: CGFloat, delta: CGFloat, isAtBottom: Bool) {
         if offset <= 18 || isAtBottom {
-            wheelManualExpandFloorOffset = (isAtBottom && offset > 18) ? offset : nil
-            if isWheelEdgeMinimized {
-                isWheelEdgeMinimized = false
+            if autoExpandWheelOnScroll {
+                wheelManualExpandFloorOffset = (isAtBottom && offset > 18) ? offset : nil
+                if isWheelEdgeMinimized {
+                    isWheelEdgeMinimized = false
+                }
+            } else if !isWheelEdgeMinimized {
+                let nextFloor = (isAtBottom && offset > 18) ? offset : 0
+                wheelManualExpandFloorOffset = min(wheelManualExpandFloorOffset ?? nextFloor, nextFloor)
             }
             return
         }
 
         if delta > 0 {
             let canMinimizeFromFloor = wheelManualExpandFloorOffset.map { offset >= $0 + 28 }
-                ?? (offset > 44 && delta > 2)
+                ?? (autoExpandWheelOnScroll ? (offset > 44 && delta > 2) : true)
             if canMinimizeFromFloor {
                 wheelManualExpandFloorOffset = nil
                 if !isWheelEdgeMinimized {
@@ -2460,6 +2496,7 @@ public struct PinnedEntityHeaderOverlay<TabKey: Hashable, Header: View, TabStrip
     public let pinnedTopClearance: CGFloat
     @ViewBuilder public let header: Header
     @ViewBuilder public let tabStrip: TabStrip
+    @Environment(AppState.self) private var appState
 
     public init(
         coordinator: EntityHeaderScrollCoordinator<TabKey>,
@@ -2521,6 +2558,12 @@ public struct PinnedEntityHeaderOverlay<TabKey: Hashable, Header: View, TabStrip
             hasHeader: hasHeader,
             pinnedTopClearance: pinnedTopClearance
         ))
+        .onAppear {
+            coordinator.syncAutoExpandWheel(appState.settings.autoExpandCategoryWheelOnScroll)
+        }
+        .onChange(of: appState.settings.autoExpandCategoryWheelOnScroll) { _, enabled in
+            coordinator.syncAutoExpandWheel(enabled)
+        }
     }
 }
 
