@@ -774,7 +774,7 @@ public enum ComposeContextResolver: Sendable {
         switch tab {
         case .coolpic:
             return forCoolPic(tag: selectedSubCategory?.title ?? "酷图")
-        case .ershou:
+        case .secondHand:
             return ComposeTargetContext(preferredPublishKind: .ershou)
         default:
             return nil

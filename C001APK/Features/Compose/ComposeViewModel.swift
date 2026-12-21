@@ -21,6 +21,7 @@ public final class ComposeViewModel {
         }
     }
 
+    @MainActor
     public struct ArticleBlock: Identifiable {
         public let id = UUID()
         public var isImage: Bool

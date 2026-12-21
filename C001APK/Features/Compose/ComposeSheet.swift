@@ -707,11 +707,12 @@ public struct ComposeSheet: View {
                 .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             HStack(spacing: 10) {
+                let hasCover = viewModel.articleCover != nil
                 PhotosPicker(selection: $articleCoverItem, matching: .images) {
                     HStack(spacing: 6) {
                         Image(systemName: "photo.artframe")
                             .font(.caption.weight(.semibold))
-                        Text(viewModel.articleCover == nil ? "添加题图封面（可选）" : "更换封面")
+                        Text(hasCover ? "更换封面" : "添加题图封面（可选）")
                             .font(.caption.weight(.semibold))
                     }
                     .padding(.horizontal, 10)
