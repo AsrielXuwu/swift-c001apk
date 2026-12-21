@@ -2129,10 +2129,14 @@ public enum API: Sendable {
             form["ershou_price"] = cleanPrice
             form["is_face_deal"] = s.isFaceDeal ? "1" : "0"
             form["deal_type"] = String(s.dealType)
+            let resolvedErshouTypeID = s.ershouTypeID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !resolvedErshouTypeID.isEmpty else {
+                throw APIError.message("请选择商品类型")
+            }
             let resolvedProductID = !s.ershouProductID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? s.ershouProductID.trimmingCharacters(in: .whitespacesAndNewlines)
                 : (targetType == "product_phone" ? targetID : "")
-            form["ershou_type_id"] = s.ershouTypeID.trimmingCharacters(in: .whitespacesAndNewlines)
+            form["ershou_type_id"] = resolvedErshouTypeID
             form["ershou_product_id"] = resolvedProductID
             form["product_config_data"] = s.productConfigData.trimmingCharacters(in: .whitespacesAndNewlines)
             form["link_url"] = s.linkURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2278,7 +2282,7 @@ public enum API: Sendable {
             let itemType = item.type.string.lowercased()
             let parsedTitle = item.title.string.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            if itemType == "ershoutype" && item.entities.isObject {
+            if (itemType == "ershoutype" || eType == "ershoubrand") && item.entities.isObject {
                 let dictChildren = item.entities.dictionary.values
                     .map { SecondHandCategoryItem(json: $0) }
                     .filter { !$0.title.isEmpty }
@@ -2347,16 +2351,23 @@ public enum API: Sendable {
     }
 
     public static func prepareGoods(url: String) async throws -> FeedGoodsPreparedItem {
-        let clean = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = coolapkNormalizedGoodsURL(url)
         guard !clean.isEmpty else { throw APIError.message("商品链接不能为空") }
-        let json = try await client.post("/v6/goods/addGoods", [:], query: ["url": clean])
-        var item = FeedGoodsPreparedItem(json: json.data)
+        let formJSON = try await client.post("/v6/goods/addGoods", ["url": clean])
+        var item = FeedGoodsPreparedItem(json: formJSON.data)
+        var latestMessage = formJSON.message.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if item.url.isEmpty {
-            let postFormJSON = try await client.post("/v6/goods/addGoods", ["url": clean])
-            item = FeedGoodsPreparedItem(json: postFormJSON.data)
+            let queryJSON = try await client.post("/v6/goods/addGoods", [:], query: ["url": clean])
+            let fallbackItem = FeedGoodsPreparedItem(json: queryJSON.data)
+            if !fallbackItem.url.isEmpty {
+                item = fallbackItem
+            } else {
+                let qMsg = queryJSON.message.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !qMsg.isEmpty { latestMessage = qMsg }
+            }
         }
         guard !item.url.isEmpty else {
-            throw APIError.message(json.message.string.isEmpty ? "添加商品失败" : json.message.string)
+            throw APIError.message(latestMessage.isEmpty ? "添加商品失败" : latestMessage)
         }
         return item
     }
@@ -2367,8 +2378,45 @@ public enum API: Sendable {
     }
 
     public static func editableDyhs(page: Int = 1) async throws -> [DyhItem] {
-        let json = try await client.get("/v6/user/dyhEditorList", ["page": String(page)])
-        return json.data.array.map { DyhItem(json: $0) }.filter { !$0.id.isEmpty && !$0.title.isEmpty }
+        var result: [DyhItem] = []
+        var seen = Set<String>()
+
+        func appendParsed(from raw: [JSON]) {
+            let expanded = expandListEntities(from: raw)
+            for entry in expanded {
+                let eType = entry.entityType.string.lowercased()
+                if !eType.isEmpty && eType != "dyh" && !entry.dyh_id.exists && !entry.dyhId.exists {
+                    continue
+                }
+                let dyh = DyhItem(json: entry)
+                guard !dyh.id.isEmpty, dyh.id != "0", !dyh.title.isEmpty, seen.insert(dyh.id).inserted else {
+                    continue
+                }
+                result.append(dyh)
+            }
+        }
+
+        if let editorJSON = try? await client.get("/v6/user/editorDyhList", [
+            "showNews": "1",
+            "showType": "0",
+            "page": String(page)
+        ]) {
+            appendParsed(from: editorJSON.data.array)
+        }
+
+        if let shareJSON = try? await client.get("/v6/dyh/list", [
+            "type": "",
+            "shareType": "1",
+            "page": String(page)
+        ]) {
+            appendParsed(from: shareJSON.data.array)
+        }
+
+        if page == 1, let subJSON = try? await client.get("/v6/user/dyhSubscribe", ["page": "1"]) {
+            appendParsed(from: subJSON.data.array)
+        }
+
+        return result
     }
 
     public static func forwardFeed(id: String, message: String) async throws {

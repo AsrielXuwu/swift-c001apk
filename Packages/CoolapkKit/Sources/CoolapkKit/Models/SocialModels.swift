@@ -703,6 +703,8 @@ public struct ProductItem: Identifiable, Hashable, Sendable {
     public var isWished: Bool
     public var subTabs: [ProductSubTabMetadata]
     public var allowRate: Bool
+    public var categoryID: String
+    public var secondCategoryID: String
 
     public init(json: JSON) {
         id = [
@@ -805,6 +807,10 @@ public struct ProductItem: Identifiable, Hashable, Sendable {
         } else {
             allowRate = true
         }
+        let rawCat = json.category_id.identifier
+        categoryID = (rawCat.isEmpty || rawCat == "0") ? "" : rawCat
+        let rawSecCat = json.second_category_id.identifier
+        secondCategoryID = (rawSecCat.isEmpty || rawSecCat == "0") ? "" : rawSecCat
     }
 }
 
@@ -1667,6 +1673,22 @@ public struct SecondHandCategoryItem: Identifiable, Hashable, Sendable {
     }
 }
 
+public func coolapkNormalizedGoodsURL(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return "" }
+    let lower = trimmed.lowercased()
+    if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
+        return trimmed
+    }
+    if trimmed.hasPrefix("//") {
+        return "https:" + trimmed
+    }
+    if trimmed.contains(".") || trimmed.contains("/") {
+        return "https://" + trimmed
+    }
+    return trimmed
+}
+
 public struct FeedGoodsPreparedItem: Identifiable, Hashable, Sendable {
     public let id: String
     public var title: String
@@ -1684,8 +1706,10 @@ public struct FeedGoodsPreparedItem: Identifiable, Hashable, Sendable {
         let p = json.goods_price.string.isEmpty ? json.goods_promo_price.string : json.goods_price.string
         price = p
         cover = coolapkNormalizedURL(json.goods_pic.string.isEmpty ? json.pic.string : json.goods_pic.string)
-        let directURL = json.url.string
-        let fallbackMallURL = [json.goods_url.string, json.goods_buy_url.string].first { !$0.isEmpty } ?? ""
+        let directURL = coolapkNormalizedGoodsURL(json.url.string)
+        let fallbackMallURL = [json.goods_url.string, json.goods_buy_url.string]
+            .map(coolapkNormalizedGoodsURL)
+            .first { !$0.isEmpty } ?? ""
         mallURL = fallbackMallURL
         url = directURL.isEmpty ? fallbackMallURL : directURL
         isMallGoods = json.entityType.string.lowercased() == "pear_goods" || directURL.isEmpty
@@ -1746,7 +1770,7 @@ public struct FeedSecondHandDraft: Hashable, Sendable, Codable {
         productTitle: String = "",
         price: String = "",
         isFaceDeal: Bool = false,
-        dealType: Int = 1,
+        dealType: Int = 0,
         ershouTypeID: String = "",
         ershouProductID: String = "",
         productConfigData: String = "",

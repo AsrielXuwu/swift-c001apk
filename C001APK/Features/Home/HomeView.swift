@@ -3,6 +3,7 @@ import SwiftUI
 
 public struct HomeView: View {
     @Environment(AppState.self) private var appState
+    @AppStorage(SettingsStore.categoryWheelVerticalOffsetRatioKey) private var wheelVerticalOffsetRatio: Double = 0.0
     @State private var viewModel = HomeFeedViewModel()
     @State private var followViewModel = FollowViewModel()
     @State private var selectedDisplayTab: HomeDisplayTab?
@@ -118,15 +119,34 @@ public struct HomeView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                let wheelBottomInset = 12 + missingTabInset + (appState.settings.hideHomePublishButton ? 0 : 58)
+                let minWheelBottomInset = 12 + missingTabInset + (appState.settings.hideHomePublishButton ? 0 : 58)
+                let itemCount = wheelItemCount(for: activeDisplayTab)
+                let compactHeight = WheelHostView.compactWheelHeight(itemCount: itemCount, maxAvailableHeight: homeContainerHeight)
+                let wheelBottomInset = CategoryWheelLayout.bottomPadding(
+                    containerHeight: homeContainerHeight,
+                    wheelHeight: compactHeight,
+                    minBottomInset: minWheelBottomInset,
+                    verticalRatio: wheelVerticalOffsetRatio
+                )
+                let focusBounds = CategoryWheelLayout.focusVerticalBounds(
+                    containerHeight: homeContainerHeight,
+                    wheelHeight: compactHeight,
+                    bottomPadding: wheelBottomInset,
+                    minBottomInset: minWheelBottomInset
+                )
                 Group {
                     if !wheelKey.isEmpty {
-                        homeBottomWheel(for: activeDisplayTab, proxy: proxy)
-                            .transition(
-                                .opacity
-                                    .combined(with: .scale(scale: 0.84, anchor: .bottomTrailing))
-                                    .combined(with: .offset(y: 10))
-                            )
+                        homeBottomWheel(
+                            for: activeDisplayTab,
+                            proxy: proxy,
+                            focusAbove: focusBounds.above,
+                            focusBelow: focusBounds.below
+                        )
+                        .transition(
+                            .opacity
+                                .combined(with: .scale(scale: 0.84, anchor: .bottomTrailing))
+                                .combined(with: .offset(y: 10))
+                        )
                     }
                 }
                 .animation(.spring(response: 0.36, dampingFraction: 0.85), value: wheelKey)
@@ -400,26 +420,47 @@ public struct HomeView: View {
         return ""
     }
 
+    private func wheelItemCount(for displayTab: HomeDisplayTab) -> Int {
+        guard case let .builtin(builtinTab) = displayTab else { return 0 }
+        if builtinTab == .follow {
+            return FollowSegment.allCases.count
+        }
+        return viewModel.subCategoriesByTab[builtinTab]?.count ?? 0
+    }
+
     @ViewBuilder
-    private func homeBottomWheel(for displayTab: HomeDisplayTab, proxy: ScrollViewProxy) -> some View {
+    private func homeBottomWheel(
+        for displayTab: HomeDisplayTab,
+        proxy: ScrollViewProxy,
+        focusAbove: CGFloat,
+        focusBelow: CGFloat
+    ) -> some View {
         if case let .builtin(builtinTab) = displayTab {
             if builtinTab == .follow {
-                followSegmentWheel(proxy: proxy)
+                followSegmentWheel(proxy: proxy, focusAbove: focusAbove, focusBelow: focusBelow)
                     .id(builtinTab)
             } else if let subCategories = viewModel.subCategoriesByTab[builtinTab], subCategories.count > 1 {
-                subCategoryWheel(categories: subCategories, for: builtinTab, proxy: proxy)
-                    .id(builtinTab)
+                subCategoryWheel(
+                    categories: subCategories,
+                    for: builtinTab,
+                    proxy: proxy,
+                    focusAbove: focusAbove,
+                    focusBelow: focusBelow
+                )
+                .id(builtinTab)
             }
         }
     }
 
-    private func followSegmentWheel(proxy: ScrollViewProxy) -> some View {
+    private func followSegmentWheel(proxy: ScrollViewProxy, focusAbove: CGFloat, focusBelow: CGFloat) -> some View {
         CategoryWheelDock(
             items: FollowSegment.allCases,
             selection: followViewModel.segment,
             titleProvider: { $0.rawValue },
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
-            maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 58)),
+            maxExpandedHeight: homeContainerHeight,
+            availableFocusAbove: focusAbove,
+            availableFocusBelow: focusBelow,
             onSelect: { seg in
                 withAnimation(.snappy(duration: 0.24)) {
                     followViewModel.segment = seg
@@ -443,13 +484,21 @@ public struct HomeView: View {
         )
     }
 
-    private func subCategoryWheel(categories: [HomeSection], for tab: HomeTabType, proxy: ScrollViewProxy) -> some View {
+    private func subCategoryWheel(
+        categories: [HomeSection],
+        for tab: HomeTabType,
+        proxy: ScrollViewProxy,
+        focusAbove: CGFloat,
+        focusBelow: CGFloat
+    ) -> some View {
         CategoryWheelDock(
             items: categories,
             selection: viewModel.selectedSubCategoryByTab[tab],
             titleProvider: \.title,
             isEdgeMinimized: fabState.isWheelEdgeMinimized,
-            maxExpandedHeight: max(220, homeContainerHeight - (appState.settings.hideHomePublishButton ? 0 : 58)),
+            maxExpandedHeight: homeContainerHeight,
+            availableFocusAbove: focusAbove,
+            availableFocusBelow: focusBelow,
             onSelect: { item in
                 fabState.expandForScrollToTop(pageID: HomeDisplayTab.builtin(tab).id)
                 Task { await viewModel.selectSubCategory(item, for: tab, appState: appState) }

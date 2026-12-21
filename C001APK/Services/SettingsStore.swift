@@ -154,12 +154,23 @@ public final class SettingsStore {
     public static var isAutoExpandCategoryWheelEnabled: Bool {
         UserDefaults.standard.object(forKey: autoExpandCategoryWheelKey) as? Bool ?? false
     }
+    public static let categoryWheelVerticalOffsetRatioKey = "settings.categoryWheelVerticalOffsetRatio"
 
     public var autoMinimizeTabBarOnScroll: Bool {
         didSet { defaults.set(autoMinimizeTabBarOnScroll, forKey: "settings.autoMinimizeTabBarOnScroll") }
     }
     public var autoExpandCategoryWheelOnScroll: Bool {
         didSet { defaults.set(autoExpandCategoryWheelOnScroll, forKey: Self.autoExpandCategoryWheelKey) }
+    }
+    public var categoryWheelVerticalOffsetRatio: Double {
+        didSet {
+            let clamped = min(1.0, max(0.0, categoryWheelVerticalOffsetRatio))
+            if clamped != categoryWheelVerticalOffsetRatio {
+                categoryWheelVerticalOffsetRatio = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Self.categoryWheelVerticalOffsetRatioKey)
+        }
     }
     public var homeTabConfig: HomeTabConfiguration {
         didSet {
@@ -311,6 +322,11 @@ public final class SettingsStore {
         }
         self.autoMinimizeTabBarOnScroll = defaults.object(forKey: "settings.autoMinimizeTabBarOnScroll") as? Bool ?? true
         self.autoExpandCategoryWheelOnScroll = defaults.object(forKey: Self.autoExpandCategoryWheelKey) as? Bool ?? false
+        if let savedWheelOffset = defaults.object(forKey: Self.categoryWheelVerticalOffsetRatioKey) as? NSNumber {
+            self.categoryWheelVerticalOffsetRatio = min(1.0, max(0.0, savedWheelOffset.doubleValue))
+        } else {
+            self.categoryWheelVerticalOffsetRatio = 0.0
+        }
 
         if let tabData = defaults.data(forKey: "settings.homeTabConfig"),
            let decodedTabs = try? JSONDecoder().decode(HomeTabConfiguration.self, from: tabData) {

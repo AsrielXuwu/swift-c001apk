@@ -337,4 +337,61 @@ final class JSONAndAPITests: XCTestCase {
         """.utf8))
         XCTAssertEqual(AppItem(json: apkJSON).id, "4599")
     }
+
+    func testGoodsURLNormalizationProductCategoryAndErshouFormValidation() throws {
+        XCTAssertEqual(coolapkNormalizedGoodsURL("jingfen.jd.com/detail/123"), "https://jingfen.jd.com/detail/123")
+        XCTAssertEqual(coolapkNormalizedGoodsURL("//item.jd.com/456.html"), "https://item.jd.com/456.html")
+        XCTAssertEqual(coolapkNormalizedGoodsURL("https://example.com/a"), "https://example.com/a")
+
+        let goodsJSON = try JSON(data: Data("""
+        {
+          "entityType": "pear_goods",
+          "id": 987,
+          "goods_title": "测试好物",
+          "goods_url": "jingfen.jd.com/detail/987"
+        }
+        """.utf8))
+        let prepared = FeedGoodsPreparedItem(json: goodsJSON)
+        XCTAssertEqual(prepared.url, "https://jingfen.jd.com/detail/987")
+        XCTAssertEqual(prepared.mallURL, "https://jingfen.jd.com/detail/987")
+
+        let productJSON = try JSON(data: Data("""
+        {
+          "id": 4106,
+          "title": "Apple Watch Series 10",
+          "category_id": 1005,
+          "second_category_id": 1042
+        }
+        """.utf8))
+        let watch = ProductItem(json: productJSON)
+        XCTAssertEqual(watch.categoryID, "1005")
+        XCTAssertEqual(watch.secondCategoryID, "1042")
+
+        XCTAssertThrowsError(try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .ershou,
+            message: "出闲置",
+            secondHand: FeedSecondHandDraft(
+                productTitle: "小米18",
+                price: "3999",
+                ershouTypeID: "",
+                ershouProductID: "5754",
+                city: "北京"
+            )
+        )))
+
+        let ershouForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .ershou,
+            message: "出闲置",
+            secondHand: FeedSecondHandDraft(
+                productTitle: "小米18",
+                price: "3999",
+                ershouTypeID: "1000",
+                ershouProductID: "5754",
+                city: "北京"
+            )
+        ))
+        XCTAssertEqual(ershouForm["ershou_type_id"], "1000")
+        XCTAssertEqual(ershouForm["ershou_product_id"], "5754")
+        XCTAssertEqual(ershouForm["deal_type"], "0")
+    }
 }

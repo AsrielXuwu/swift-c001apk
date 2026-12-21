@@ -79,6 +79,12 @@ public struct ComposeSheet: View {
     @State private var activeArticleBlockID: UUID?
     @State private var measuredScrollContentHeight: CGFloat = 104
     @State private var editorController = RichEmojiTextEditorController()
+    @State private var targetAnchorRect: CGRect = .zero
+    @State private var ershouPickerAnchorRect: CGRect = .zero
+    @State private var ershouLocationAnchorRect: CGRect = .zero
+    @State private var mentionUserAnchorRect: CGRect = .zero
+    @State private var mentionTopicAnchorRect: CGRect = .zero
+    @State private var moreMenuAnchorRect: CGRect = .zero
 
     private let fixedFeedContentHeight: CGFloat = 148
 
@@ -326,9 +332,55 @@ public struct ComposeSheet: View {
         activeKeyWindow()?.safeAreaInsets.top ?? 0
     }
 
+    private struct ComposePopoverPlacement {
+        let arrowEdge: Edge
+        let maxHeight: CGFloat
+        var hasTopArrow: Bool { arrowEdge == .top }
+    }
+
     private func currentTargetPopoverHeight() -> CGFloat {
         let windowHeight = activeKeyWindow()?.bounds.height ?? 844
-        return min(296, max(220, windowHeight * 0.34))
+        return min(296, max(200, windowHeight * 0.34))
+    }
+
+    private func popoverPlacement(for anchorGlobalRect: CGRect, preferredArrowEdge: Edge = .bottom) -> ComposePopoverPlacement {
+        let window = activeKeyWindow()
+        let screenBounds = window?.bounds ?? CGRect(x: 0, y: 0, width: 393, height: 852)
+        let topSafe = window?.safeAreaInsets.top ?? 54
+        let bottomSafe = window?.safeAreaInsets.bottom ?? 20
+        let effectiveBottomLimit = screenBounds.maxY - max(bottomSafe + 8, keyboardOverlapHeight + 12)
+        let effectiveTopLimit = topSafe + 8
+
+        let spaceAbove = anchorGlobalRect.height > 0 ? max(0, anchorGlobalRect.minY - effectiveTopLimit) : 0
+        let spaceBelow = anchorGlobalRect.height > 0 ? max(0, effectiveBottomLimit - anchorGlobalRect.maxY) : 0
+
+        let arrowEdge: Edge
+        let availableRoom: CGFloat
+        if preferredArrowEdge == .top {
+            if spaceBelow >= 190 || spaceBelow >= spaceAbove {
+                arrowEdge = .top
+                availableRoom = spaceBelow
+            } else {
+                arrowEdge = .bottom
+                availableRoom = spaceAbove
+            }
+        } else {
+            if spaceAbove >= 220 || spaceAbove >= spaceBelow {
+                arrowEdge = .bottom
+                availableRoom = spaceAbove
+            } else {
+                arrowEdge = .top
+                availableRoom = spaceBelow
+            }
+        }
+
+        let clampedHeight: CGFloat
+        if anchorGlobalRect.height <= 0 {
+            clampedHeight = currentTargetPopoverHeight()
+        } else {
+            clampedHeight = min(304, max(168, availableRoom - 22))
+        }
+        return ComposePopoverPlacement(arrowEdge: arrowEdge, maxHeight: clampedHeight)
     }
 
     private func updateKeyboardOverlap(from notification: Notification, hiding: Bool = false) {
@@ -422,6 +474,7 @@ public struct ComposeSheet: View {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     HStack(spacing: 4) {
+                        let targetPlacement = popoverPlacement(for: targetAnchorRect, preferredArrowEdge: .top)
                         Button {
                             showTargetPickerPopover.toggle()
                         } label: {
@@ -439,12 +492,18 @@ public struct ComposeSheet: View {
                             .foregroundStyle(viewModel.targetKind == nil ? Color.secondary : themeColor)
                         }
                         .buttonStyle(.plain)
-                        .popover(isPresented: $showTargetPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                        .onGeometryChange(for: CGRect.self) { geo in
+                            geo.frame(in: .global)
+                        } action: { _, newRect in
+                            targetAnchorRect = newRect
+                        }
+                        .popover(isPresented: $showTargetPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: targetPlacement.arrowEdge) {
                             ComposeTargetPickerPopover(
                                 currentKind: viewModel.targetKind,
                                 currentTargetID: viewModel.targetID,
                                 accentColor: themeColor,
-                                maxHeight: currentTargetPopoverHeight(),
+                                hasTopArrow: targetPlacement.hasTopArrow,
+                                maxHeight: targetPlacement.maxHeight,
                                 onSelect: { kind, id, title, logo, subTabs, allowRate in
                                     viewModel.applyTargetSelection(
                                         kind: kind,
@@ -738,10 +797,11 @@ public struct ComposeSheet: View {
     private var articleHeaderSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("请输入图文标题（必填）", text: $viewModel.articleTitle)
-                .font(.headline)
+                .font(.subheadline.weight(.semibold))
                 .focused($isArticleTitleFocused)
-                .padding(12)
-                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             HStack(spacing: 10) {
                 let hasCover = viewModel.articleCover != nil
@@ -800,10 +860,7 @@ public struct ComposeSheet: View {
                             .padding(6)
                         }
                         TextField("图片注释（可选）", text: $block.description)
-                            .font(.caption)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .composeSubInputStyle()
                     }
                 } else {
                     let blockID = block.id
@@ -820,7 +877,27 @@ public struct ComposeSheet: View {
                             }
                         }
                     )
-                    ZStack(alignment: .topTrailing) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text("补充文字段落")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                            Button {
+                                if activeArticleBlockID == blockID {
+                                    activeArticleBlockID = nil
+                                }
+                                viewModel.removeArticleBlock(id: blockID)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 32, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("删除文字段落")
+                        }
                         RichEmojiTextEditor(
                             "继续编辑文字段落…",
                             text: $block.text,
@@ -830,29 +907,20 @@ public struct ComposeSheet: View {
                             minLines: 3,
                             maxLines: 10
                         )
-                        .padding(12)
-                        .background(
-                            Color(.secondarySystemGroupedBackground).opacity(0.68),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        )
-                        .onTapGesture {
-                            activeArticleBlockID = blockID
-                            isArticleTitleFocused = false
-                            isInputFocused = true
-                            blockController.focus()
-                        }
-
-                        Button {
-                            if activeArticleBlockID == blockID {
-                                activeArticleBlockID = nil
-                            }
-                            viewModel.removeArticleBlock(id: blockID)
-                        } label: {
-                            Image(systemName: "minus.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(8)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                    .background(
+                        Color(.secondarySystemGroupedBackground).opacity(0.68),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .onTapGesture {
+                        activeArticleBlockID = blockID
+                        isArticleTitleFocused = false
+                        isInputFocused = true
+                        blockController.focus()
                     }
                 }
             }
@@ -927,53 +995,51 @@ public struct ComposeSheet: View {
     }
 
     private var ratingExtraFieldsSection: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             TextField("优点 / 亮点（可选）", text: $viewModel.ratingGood)
-                .font(.caption)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .composeSubInputStyle()
             TextField("缺点 / 不足（可选）", text: $viewModel.ratingBad)
-                .font(.caption)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .composeSubInputStyle()
         }
     }
 
     private var ershouComposerSection: some View {
-        VStack(spacing: 8) {
+        let ershouPickerPlacement = popoverPlacement(for: ershouPickerAnchorRect, preferredArrowEdge: .top)
+        let ershouLocationPlacement = popoverPlacement(for: ershouLocationAnchorRect, preferredArrowEdge: .top)
+        let hasErshouSelection = !viewModel.ershouTypeID.isEmpty || !viewModel.ershouProductID.isEmpty
+
+        return VStack(spacing: 8) {
             HStack(spacing: 8) {
                 TextField("二手物品名称（必填）", text: $viewModel.ershouProductTitle)
-                    .font(.subheadline)
-                    .padding(.horizontal, 10)
-                    .frame(height: 36)
-                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .composeSubInputStyle()
 
                 Button {
                     showErshouPickerPopover.toggle()
                     Task { await viewModel.loadSecondHandBrandsIfNeeded() }
                 } label: {
-                    Image(systemName: "tag.square")
+                    Image(systemName: hasErshouSelection ? "tag.fill" : "tag.square")
                         .font(.subheadline.weight(.semibold))
-                        .frame(width: 36, height: 36)
-                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(width: 38, height: 38)
+                        .background(
+                            hasErshouSelection ? themeColor.opacity(0.16) : Color(.secondarySystemGroupedBackground).opacity(0.68),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
                         .foregroundStyle(themeColor)
                 }
                 .buttonStyle(.plain)
-                .popover(isPresented: $showErshouPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    ComposeErshouPickerPopover(viewModel: viewModel, accentColor: themeColor) { item in
-                        if item.isCategoryType {
-                            viewModel.ershouTypeID = item.typeID.isEmpty ? item.id : item.typeID
-                            if viewModel.ershouProductTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                viewModel.ershouProductTitle = item.title
-                            }
-                        } else {
-                            viewModel.ershouProductTitle = item.title
-                            if !item.typeID.isEmpty { viewModel.ershouTypeID = item.typeID }
-                            let resolvedPID = item.productID.isEmpty ? item.id : item.productID
-                            if !resolvedPID.isEmpty { viewModel.ershouProductID = resolvedPID }
-                        }
+                .onGeometryChange(for: CGRect.self) { geo in
+                    geo.frame(in: .global)
+                } action: { _, newRect in
+                    ershouPickerAnchorRect = newRect
+                }
+                .popover(isPresented: $showErshouPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: ershouPickerPlacement.arrowEdge) {
+                    ComposeErshouPickerPopover(
+                        viewModel: viewModel,
+                        accentColor: themeColor,
+                        hasTopArrow: ershouPickerPlacement.hasTopArrow,
+                        maxHeight: ershouPickerPlacement.maxHeight
+                    ) { item in
+                        await viewModel.resolveErshouSelection(item: item)
                         showErshouPickerPopover = false
                     }
                     .presentationCompactAdaptation(.popover)
@@ -982,22 +1048,19 @@ public struct ComposeSheet: View {
 
             HStack(spacing: 8) {
                 TextField("价格（元）", text: $viewModel.ershouPrice)
-                    .font(.subheadline)
                     .keyboardType(.decimalPad)
-                    .padding(.horizontal, 10)
-                    .frame(height: 36)
-                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .composeSubInputStyle()
 
                 Button {
                     viewModel.ershouIsFaceDeal.toggle()
                 } label: {
                     Text(viewModel.ershouIsFaceDeal ? "支持面交" : "平台担保")
                         .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
+                        .padding(.horizontal, 12)
+                        .frame(height: 38)
                         .background(
-                            viewModel.ershouIsFaceDeal ? Color.orange.opacity(0.16) : Color(.tertiarySystemFill),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            viewModel.ershouIsFaceDeal ? Color.orange.opacity(0.16) : Color(.secondarySystemGroupedBackground).opacity(0.68),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                         )
                         .foregroundStyle(viewModel.ershouIsFaceDeal ? Color.orange : Color.secondary)
                 }
@@ -1018,22 +1081,28 @@ public struct ComposeSheet: View {
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 12)
                     .frame(minWidth: 92, maxWidth: 124)
-                    .frame(height: 36)
+                    .frame(height: 38)
                     .background(
                         hasLocation ? themeColor.opacity(0.16) : Color(.secondarySystemGroupedBackground).opacity(0.68),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                     )
                     .foregroundStyle(hasLocation ? themeColor : Color.secondary)
                 }
                 .buttonStyle(.plain)
-                .popover(isPresented: $showErshouLocationPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                .onGeometryChange(for: CGRect.self) { geo in
+                    geo.frame(in: .global)
+                } action: { _, newRect in
+                    ershouLocationAnchorRect = newRect
+                }
+                .popover(isPresented: $showErshouLocationPopover, attachmentAnchor: .rect(.bounds), arrowEdge: ershouLocationPlacement.arrowEdge) {
                     ComposeErshouLocationPopover(
                         viewModel: viewModel,
                         appState: appState,
                         accentColor: themeColor,
-                        maxHeight: currentTargetPopoverHeight()
+                        hasTopArrow: ershouLocationPlacement.hasTopArrow,
+                        maxHeight: ershouLocationPlacement.maxHeight
                     ) {
                         showErshouLocationPopover = false
                     }
@@ -1042,13 +1111,10 @@ public struct ComposeSheet: View {
             }
 
             TextField("交易链接（闲鱼/转转等，可选）", text: $viewModel.ershouLinkURL)
-                .font(.caption)
                 .keyboardType(.URL)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .padding(.horizontal, 10)
-                .frame(height: 34)
-                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .composeSubInputStyle()
         }
     }
 
@@ -1064,21 +1130,18 @@ public struct ComposeSheet: View {
                     .font(.caption)
                     .foregroundStyle(viewModel.pickedImages.isEmpty ? Color.orange : Color.green)
                 Text(viewModel.pickedImages.isEmpty ? "\(viewModel.subTabTitle(for: viewModel.subTabOption))需要至少附上 1 张图片" : "已添加 \(viewModel.pickedImages.count) 张图片")
-                    .font(.caption.weight(.medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         case .daoshoujia:
             HStack(spacing: 8) {
                 TextField("到手价（如 4999）", text: $viewModel.finalPriceInput)
-                    .font(.subheadline)
                     .keyboardType(.decimalPad)
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
+                    .composeSubInputStyle()
 
                 if !viewModel.productVersions.isEmpty {
                     Menu {
@@ -1104,56 +1167,38 @@ public struct ComposeSheet: View {
                                 .font(.caption2)
                         }
                         .padding(.horizontal, 12)
-                        .frame(height: 36)
-                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
+                        .frame(height: 38)
+                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .foregroundStyle(viewModel.configNameInput.isEmpty ? Color.secondary : themeColor)
                     }
                 } else {
                     TextField(viewModel.isLoadingVersions ? "读取配置中…" : "版本配置（如 16GB+512GB）", text: $viewModel.configNameInput)
-                        .font(.subheadline)
-                        .padding(.horizontal, 12)
-                        .frame(height: 36)
-                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
+                        .composeSubInputStyle()
                 }
             }
         case .battery:
             let minStr = rule?.min.isEmpty == false ? rule!.min : "2"
             let maxStr = rule?.max.isEmpty == false ? rule!.max : "17"
             TextField("亮屏续航时长（\(minStr)~\(maxStr) 小时）", text: $viewModel.batteryHoursInput)
-                .font(.subheadline)
                 .keyboardType(.decimalPad)
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: Capsule())
+                .composeSubInputStyle()
         case .benchmark:
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
                     TextField("安兔兔", text: $viewModel.antutuScoreInput)
-                        .font(.caption)
                         .keyboardType(.numberPad)
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .composeSubInputStyle()
                     TextField("GeekBench 单核", text: $viewModel.geekBenchSingleInput)
-                        .font(.caption)
                         .keyboardType(.numberPad)
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .composeSubInputStyle()
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     TextField("GeekBench 多核", text: $viewModel.geekBenchMultiInput)
-                        .font(.caption)
                         .keyboardType(.numberPad)
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .composeSubInputStyle()
                     TextField("3DMark WildLife Extreme", text: $viewModel.threeDMarkScoreInput)
-                        .font(.caption)
                         .keyboardType(.numberPad)
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                        .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .composeSubInputStyle()
                 }
             }
         case .feedback:
@@ -1169,7 +1214,7 @@ public struct ComposeSheet: View {
                         Text(label)
                             .font(.caption.weight(isSel ? .semibold : .regular))
                             .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .frame(height: 30)
                             .background(isSel ? themeColor.opacity(0.18) : Color(.tertiarySystemFill), in: Capsule())
                             .foregroundStyle(isSel ? themeColor : Color.secondary)
                     }
@@ -1177,7 +1222,7 @@ public struct ComposeSheet: View {
                 }
                 Spacer(minLength: 0)
             }
-            .frame(height: 36)
+            .frame(height: 38)
         }
     }
 
@@ -1313,6 +1358,7 @@ public struct ComposeSheet: View {
                     .presentationCompactAdaptation(.popover)
                 }
 
+                let mentionUserPlacement = popoverPlacement(for: mentionUserAnchorRect, preferredArrowEdge: .bottom)
                 Button {
                     showEmojiPanel = false
                     showMentionTopicPopover = false
@@ -1328,14 +1374,25 @@ public struct ComposeSheet: View {
                 .buttonStyle(.plain)
                 .contentShape(Circle())
                 .accessibilityLabel("提及用户")
-                .popover(isPresented: $showMentionUserPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    ComposeMentionPickerPopover(kind: .user, accentColor: themeColor) { insertion in
+                .onGeometryChange(for: CGRect.self) { geo in
+                    geo.frame(in: .global)
+                } action: { _, newRect in
+                    mentionUserAnchorRect = newRect
+                }
+                .popover(isPresented: $showMentionUserPopover, attachmentAnchor: .rect(.bounds), arrowEdge: mentionUserPlacement.arrowEdge) {
+                    ComposeMentionPickerPopover(
+                        kind: .user,
+                        accentColor: themeColor,
+                        hasTopArrow: mentionUserPlacement.hasTopArrow,
+                        maxHeight: mentionUserPlacement.maxHeight
+                    ) { insertion in
                         insertIntoActiveEditor(insertion)
                         showMentionUserPopover = false
                     }
                     .presentationCompactAdaptation(.popover)
                 }
 
+                let mentionTopicPlacement = popoverPlacement(for: mentionTopicAnchorRect, preferredArrowEdge: .bottom)
                 Button {
                     showEmojiPanel = false
                     showMentionUserPopover = false
@@ -1351,8 +1408,18 @@ public struct ComposeSheet: View {
                 .buttonStyle(.plain)
                 .contentShape(Circle())
                 .accessibilityLabel("插入话题")
-                .popover(isPresented: $showMentionTopicPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    ComposeMentionPickerPopover(kind: .topic, accentColor: themeColor) { insertion in
+                .onGeometryChange(for: CGRect.self) { geo in
+                    geo.frame(in: .global)
+                } action: { _, newRect in
+                    mentionTopicAnchorRect = newRect
+                }
+                .popover(isPresented: $showMentionTopicPopover, attachmentAnchor: .rect(.bounds), arrowEdge: mentionTopicPlacement.arrowEdge) {
+                    ComposeMentionPickerPopover(
+                        kind: .topic,
+                        accentColor: themeColor,
+                        hasTopArrow: mentionTopicPlacement.hasTopArrow,
+                        maxHeight: mentionTopicPlacement.maxHeight
+                    ) { insertion in
                         insertIntoActiveEditor(insertion)
                         showMentionTopicPopover = false
                     }
@@ -1396,6 +1463,7 @@ public struct ComposeSheet: View {
                         || viewModel.originalType > 0
                         || !viewModel.selectedGoodsURL.isEmpty
                         || !viewModel.selectedDyhID.isEmpty
+                    let morePlacement = popoverPlacement(for: moreMenuAnchorRect, preferredArrowEdge: .bottom)
                     Menu {
                         Section("可见范围") {
                             Button {
@@ -1453,11 +1521,18 @@ public struct ComposeSheet: View {
                     .buttonStyle(.plain)
                     .contentShape(Circle())
                     .accessibilityLabel("更多选项")
-                    .popover(isPresented: $showGoodsPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    .onGeometryChange(for: CGRect.self) { geo in
+                        geo.frame(in: .global)
+                    } action: { _, newRect in
+                        moreMenuAnchorRect = newRect
+                    }
+                    .popover(isPresented: $showGoodsPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: morePlacement.arrowEdge) {
                         ComposeGoodsPickerPopover(
                             appState: appState,
                             selectedGoodsURL: viewModel.selectedGoodsURL,
-                            accentColor: moreTint
+                            accentColor: moreTint,
+                            hasTopArrow: morePlacement.hasTopArrow,
+                            maxHeight: morePlacement.maxHeight
                         ) { title, url in
                             viewModel.selectedGoodsTitle = title
                             viewModel.selectedGoodsURL = url
@@ -1465,8 +1540,13 @@ public struct ComposeSheet: View {
                         }
                         .presentationCompactAdaptation(.popover)
                     }
-                    .popover(isPresented: $showDyhPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                        ComposeDyhPickerPopover(viewModel: viewModel, accentColor: moreTint) { id, title in
+                    .popover(isPresented: $showDyhPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: morePlacement.arrowEdge) {
+                        ComposeDyhPickerPopover(
+                            viewModel: viewModel,
+                            accentColor: moreTint,
+                            hasTopArrow: morePlacement.hasTopArrow,
+                            maxHeight: morePlacement.maxHeight
+                        ) { id, title in
                             viewModel.selectedDyhID = id
                             viewModel.selectedDyhTitle = title
                             showDyhPickerPopover = false
@@ -1479,10 +1559,24 @@ public struct ComposeSheet: View {
     }
 }
 
+private extension View {
+    func composeSubInputStyle() -> some View {
+        self
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(
+                Color(.secondarySystemGroupedBackground).opacity(0.68),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+    }
+}
+
 private struct ComposePopoverSearchField: View {
     let prompt: String
     @Binding var text: String
     let accentColor: Color
+    var topPadding: CGFloat = 12
     var onClear: (() -> Void)? = nil
 
     private var hasQuery: Bool {
@@ -1515,7 +1609,7 @@ private struct ComposePopoverSearchField: View {
         .padding(.vertical, 7)
         .background(Color(.tertiarySystemFill), in: Capsule())
         .padding(.horizontal, 12)
-        .padding(.top, 12)
+        .padding(.top, topPadding)
         .padding(.bottom, 8)
     }
 }
@@ -1528,6 +1622,8 @@ private struct ComposeMentionPickerPopover: View {
 
     let kind: Kind
     let accentColor: Color
+    var hasTopArrow: Bool = false
+    var maxHeight: CGFloat = 276
     let onSelect: (String) -> Void
 
     @State private var keyword = ""
@@ -1544,7 +1640,8 @@ private struct ComposeMentionPickerPopover: View {
             ComposePopoverSearchField(
                 prompt: searchPrompt,
                 text: $keyword,
-                accentColor: accentColor
+                accentColor: accentColor,
+                topPadding: hasTopArrow ? 18 : 12
             ) {
                 users = []
                 topics = []
@@ -1627,8 +1724,7 @@ private struct ComposeMentionPickerPopover: View {
             .scrollEdgeEffectHidden(true)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 316, height: 276, alignment: .top)
-        .clipped()
+        .frame(width: 316, height: maxHeight, alignment: .top)
         .tint(accentColor)
         .task(id: keyword) {
             let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1666,6 +1762,7 @@ private struct ComposeTargetPickerPopover: View {
     let currentKind: ComposeTargetKind?
     let currentTargetID: String
     let accentColor: Color
+    var hasTopArrow: Bool = false
     var maxHeight: CGFloat = 276
     let onSelect: (ComposeTargetKind, String, String, String, [ProductSubTabMetadata], Bool) -> Void
     let onClear: () -> Void
@@ -1683,7 +1780,8 @@ private struct ComposeTargetPickerPopover: View {
             ComposePopoverSearchField(
                 prompt: "搜索\(selectedTab.rawValue)…",
                 text: $keyword,
-                accentColor: accentColor
+                accentColor: accentColor,
+                topPadding: hasTopArrow ? 18 : 12
             ) {
                 topics = []
                 products = []
@@ -1851,7 +1949,6 @@ private struct ComposeTargetPickerPopover: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 316, height: maxHeight, alignment: .top)
-        .clipped()
         .tint(accentColor)
         .onAppear {
             switch currentKind {
@@ -1888,6 +1985,8 @@ private struct ComposeGoodsPickerPopover: View {
     let appState: AppState
     let selectedGoodsURL: String
     let accentColor: Color
+    var hasTopArrow: Bool = false
+    var maxHeight: CGFloat = 280
     let onPick: (String, String) -> Void
 
     @State private var keyword = ""
@@ -1895,12 +1994,20 @@ private struct ComposeGoodsPickerPopover: View {
     @State private var isSearching = false
     @State private var isPreparing = false
 
+    private var looksLikeDirectURL: Bool {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(" ") else { return false }
+        let lower = trimmed.lowercased()
+        return lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.contains(".jd.com") || lower.contains(".tmall.com") || lower.contains(".taobao.com") || lower.contains(".coolapk.com") || lower.contains(".")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ComposePopoverSearchField(
                 prompt: "搜索商品名称或粘贴商品链接…",
                 text: $keyword,
-                accentColor: accentColor
+                accentColor: accentColor,
+                topPadding: hasTopArrow ? 18 : 12
             ) {
                 items = []
             }
@@ -1910,10 +2017,29 @@ private struct ComposeGoodsPickerPopover: View {
                     if isSearching || isPreparing {
                         ProgressView().padding(.vertical, 28)
                     } else if items.isEmpty {
-                        Text(keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "输入好物名称搜索" : "未找到匹配商品")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 28)
+                        if looksLikeDirectURL {
+                            Button {
+                                Task { await prepareDirectURL(keyword) }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "link.badge.plus")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(accentColor)
+                                    Text("直接解析并附加该商品链接")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(accentColor)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(10)
+                                .background(accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text(keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "输入好物名称搜索或粘贴链接" : "未找到匹配商品")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 28)
+                        }
                     } else {
                         ForEach(items) { item in
                             let isPicked = !selectedGoodsURL.isEmpty && (selectedGoodsURL == item.url || selectedGoodsURL == item.mallURL)
@@ -1957,8 +2083,7 @@ private struct ComposeGoodsPickerPopover: View {
             .scrollEdgeEffectHidden(true)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 316, height: 280, alignment: .top)
-        .clipped()
+        .frame(width: 316, height: maxHeight, alignment: .top)
         .tint(accentColor)
         .task(id: keyword) {
             let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1974,18 +2099,40 @@ private struct ComposeGoodsPickerPopover: View {
         }
     }
 
+    private func prepareDirectURL(_ rawURL: String) async {
+        guard !isPreparing else { return }
+        isPreparing = true
+        defer { isPreparing = false }
+        do {
+            let prepared = try await API.prepareGoods(url: rawURL)
+            let resolvedTitle = prepared.title.isEmpty ? "好物商品" : prepared.title
+            onPick(resolvedTitle, prepared.url)
+        } catch {
+            appState.showToast(error.localizedDescription)
+        }
+    }
+
     private func choose(_ item: FeedGoodsPreparedItem) async {
         guard !isPreparing else { return }
         isPreparing = true
         defer { isPreparing = false }
         do {
             if item.isMallGoods {
-                let sourceURL = item.mallURL.isEmpty ? item.url : item.mallURL
+                var sourceURL = item.mallURL.isEmpty ? item.url : item.mallURL
+                if sourceURL.isEmpty, !item.id.isEmpty {
+                    let detail = try await API.goodsDetail(id: item.id)
+                    sourceURL = detail.mallURL.isEmpty ? detail.url : detail.mallURL
+                }
                 let prepared = try await API.prepareGoods(url: sourceURL)
                 let resolvedTitle = prepared.title.isEmpty ? item.title : prepared.title
                 onPick(resolvedTitle, prepared.url)
             } else {
-                onPick(item.title, item.url)
+                var directURL = item.url
+                if directURL.isEmpty, !item.id.isEmpty {
+                    let detail = try await API.goodsDetail(id: item.id)
+                    directURL = detail.url
+                }
+                onPick(item.title, directURL)
             }
         } catch {
             appState.showToast(error.localizedDescription)
@@ -1996,6 +2143,8 @@ private struct ComposeGoodsPickerPopover: View {
 private struct ComposeDyhPickerPopover: View {
     @Bindable var viewModel: ComposeViewModel
     let accentColor: Color
+    var hasTopArrow: Bool = false
+    var maxHeight: CGFloat = 240
     let onSelect: (String, String) -> Void
 
     var body: some View {
@@ -2023,8 +2172,37 @@ private struct ComposeDyhPickerPopover: View {
                 }
                 .buttonStyle(.plain)
 
+                if !viewModel.selectedDyhID.isEmpty,
+                   !viewModel.editableDyhs.contains(where: { $0.id == viewModel.selectedDyhID }) {
+                    let activeTitle = viewModel.selectedDyhTitle.isEmpty ? "当前看看号" : viewModel.selectedDyhTitle
+                    Button {
+                        onSelect(viewModel.selectedDyhID, activeTitle)
+                    } label: {
+                        HStack {
+                            Text(activeTitle)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(accentColor)
+                            Spacer()
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(accentColor)
+                        }
+                        .padding(10)
+                        .background(
+                            accentColor.opacity(0.16),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 if viewModel.isLoadingDyhs {
                     ProgressView().padding(.vertical, 20)
+                } else if viewModel.editableDyhs.isEmpty {
+                    Text("暂无其他可投稿看看号")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
                 } else {
                     ForEach(viewModel.editableDyhs) { dyh in
                         let isSelected = viewModel.selectedDyhID == dyh.id
@@ -2051,11 +2229,12 @@ private struct ComposeDyhPickerPopover: View {
                     }
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.top, hasTopArrow ? 18 : 12)
+            .padding(.bottom, 12)
         }
         .scrollEdgeEffectHidden(true)
-        .frame(width: 280, height: 240, alignment: .top)
-        .clipped()
+        .frame(width: 280, height: maxHeight, alignment: .top)
         .tint(accentColor)
     }
 }
@@ -2063,17 +2242,21 @@ private struct ComposeDyhPickerPopover: View {
 private struct ComposeErshouPickerPopover: View {
     @Bindable var viewModel: ComposeViewModel
     let accentColor: Color
-    let onPick: (SecondHandCategoryItem) -> Void
+    var hasTopArrow: Bool = false
+    var maxHeight: CGFloat = 280
+    let onPick: (SecondHandCategoryItem) async -> Void
+
+    @State private var isResolvingPick = false
 
     var body: some View {
         VStack(spacing: 8) {
             Text("选择闲置分类/机型")
                 .font(.subheadline.weight(.semibold))
-                .padding(.top, 12)
+                .padding(.top, hasTopArrow ? 18 : 12)
 
             ScrollView {
                 LazyVStack(spacing: 6) {
-                    if viewModel.isLoadingSecondHand {
+                    if viewModel.isLoadingSecondHand || isResolvingPick {
                         ProgressView().padding(.vertical, 24)
                     } else if !viewModel.selectedSecondHandBrandID.isEmpty {
                         Button("← 返回品牌分类") {
@@ -2094,10 +2277,15 @@ private struct ComposeErshouPickerPopover: View {
                         } else {
                             ForEach(viewModel.secondHandProducts) { item in
                                 let isPicked = item.isCategoryType
-                                    ? (!viewModel.ershouTypeID.isEmpty && viewModel.ershouTypeID == item.typeID)
-                                    : (!viewModel.ershouProductID.isEmpty && viewModel.ershouProductID == item.productID)
+                                    ? (!viewModel.ershouTypeID.isEmpty && viewModel.ershouTypeID == (item.typeID.isEmpty ? item.id : item.typeID))
+                                    : (!viewModel.ershouProductID.isEmpty && viewModel.ershouProductID == (item.productID.isEmpty ? item.id : item.productID))
                                 Button {
-                                    onPick(item)
+                                    Task {
+                                        guard !isResolvingPick else { return }
+                                        isResolvingPick = true
+                                        await onPick(item)
+                                        isResolvingPick = false
+                                    }
                                 } label: {
                                     HStack {
                                         Text(item.title)
@@ -2155,8 +2343,7 @@ private struct ComposeErshouPickerPopover: View {
             }
             .scrollEdgeEffectHidden(true)
         }
-        .frame(width: 300, height: 280, alignment: .top)
-        .clipped()
+        .frame(width: 300, height: maxHeight, alignment: .top)
         .tint(accentColor)
     }
 }
@@ -2368,6 +2555,7 @@ private struct ComposeErshouLocationPopover: View {
     @Bindable var viewModel: ComposeViewModel
     let appState: AppState
     let accentColor: Color
+    var hasTopArrow: Bool = false
     var maxHeight: CGFloat = 276
     let onPicked: () -> Void
 
@@ -2435,7 +2623,8 @@ private struct ComposeErshouLocationPopover: View {
             ComposePopoverSearchField(
                 prompt: "搜索省份或城市…",
                 text: $keyword,
-                accentColor: accentColor
+                accentColor: accentColor,
+                topPadding: hasTopArrow ? 18 : 12
             )
 
             ScrollView {
@@ -2581,7 +2770,6 @@ private struct ComposeErshouLocationPopover: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 300, height: maxHeight, alignment: .top)
-        .clipped()
         .tint(accentColor)
     }
 }

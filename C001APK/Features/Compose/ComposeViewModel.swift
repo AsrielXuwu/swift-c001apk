@@ -120,8 +120,9 @@ public final class ComposeViewModel {
     public var ershouProductTitle = ""
     public var ershouPrice = ""
     public var ershouIsFaceDeal = false
-    public var ershouDealType = 1
+    public var ershouDealType = 0
     public var ershouTypeID = ""
+    public var ershouTypeTitle = ""
     public var ershouProductID = ""
     public var ershouConfigData = ""
     public var ershouLinkURL = ""
@@ -411,9 +412,6 @@ public final class ComposeViewModel {
 
     public func selectSecondHandBrand(_ brand: SecondHandCategoryItem) async {
         selectedSecondHandBrandID = brand.id
-        if !brand.typeID.isEmpty {
-            ershouTypeID = brand.typeID
-        }
         if !brand.children.isEmpty {
             secondHandProducts = brand.children
             return
@@ -423,6 +421,41 @@ public final class ComposeViewModel {
         defer { isLoadingSecondHand = false }
         let lookupID = brand.productID.isEmpty ? brand.id : brand.productID
         secondHandProducts = (try? await API.secondHandProducts(brandID: lookupID, listType: "recommend", page: 1)) ?? []
+    }
+
+    public func resolveErshouSelection(item: SecondHandCategoryItem) async {
+        if item.isCategoryType {
+            let resolvedType = item.typeID.isEmpty ? item.id : item.typeID
+            ershouTypeID = resolvedType
+            ershouTypeTitle = item.title
+            if ershouProductTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ershouProductTitle = item.title
+            }
+            return
+        }
+
+        ershouProductTitle = item.title
+        let resolvedPID = item.productID.isEmpty ? item.id : item.productID
+        if !resolvedPID.isEmpty {
+            ershouProductID = resolvedPID
+        }
+
+        var resolvedType = item.typeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typeInt = Int(resolvedType) ?? 0
+        if !resolvedPID.isEmpty && (resolvedType.isEmpty || typeInt < 1000) {
+            if let detail = try? await API.productDetail(id: resolvedPID) {
+                if !detail.secondCategoryID.isEmpty {
+                    resolvedType = detail.secondCategoryID
+                } else if !detail.categoryID.isEmpty {
+                    resolvedType = detail.categoryID
+                }
+            }
+        }
+        if !resolvedType.isEmpty {
+            ershouTypeID = resolvedType
+        } else if ershouTypeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ershouTypeID = "100"
+        }
     }
 
     public func loadEditableDyhsIfNeeded() async {
@@ -627,6 +660,11 @@ public final class ComposeViewModel {
                     appState.showToast("请填写有效的二手价格")
                     return false
                 }
+                let resolvedPID = ershouProductID.isEmpty ? (targetKind == .product ? targetID.trimmingCharacters(in: .whitespacesAndNewlines) : "") : ershouProductID
+                if resolvedPID.isEmpty && ershouTypeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    appState.showToast("请选择商品类型")
+                    return false
+                }
                 if ershouCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && ershouLocation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     appState.showToast("请选择发布位置")
@@ -708,6 +746,27 @@ public final class ComposeViewModel {
                     )
                     try await API.createFeed(request: req)
                 case .ershou:
+                    var resolvedTypeID = ershouTypeID.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let resolvedPID = ershouProductID.isEmpty ? (targetKind == .product ? resolvedTargetID : "") : ershouProductID
+                    if !resolvedPID.isEmpty && (resolvedTypeID.isEmpty || (Int(resolvedTypeID) ?? 0) < 1000) {
+                        if let detail = try? await API.productDetail(id: resolvedPID) {
+                            if !detail.secondCategoryID.isEmpty {
+                                resolvedTypeID = detail.secondCategoryID
+                            } else if !detail.categoryID.isEmpty {
+                                resolvedTypeID = detail.categoryID
+                            }
+                        }
+                    }
+                    if resolvedTypeID.isEmpty {
+                        if targetKind == .product {
+                            resolvedTypeID = "1000"
+                        } else {
+                            appState.showToast("请选择商品类型")
+                            return false
+                        }
+                    }
+                    ershouTypeID = resolvedTypeID
+
                     let priceNum = FeedItem.parseNumericPriceString(ershouPrice)
                     let normalizedPrice = priceNum.truncatingRemainder(dividingBy: 1) == 0
                         ? String(Int(priceNum))
@@ -728,8 +787,8 @@ public final class ComposeViewModel {
                             price: normalizedPrice,
                             isFaceDeal: ershouIsFaceDeal,
                             dealType: ershouIsFaceDeal ? 2 : ershouDealType,
-                            ershouTypeID: ershouTypeID,
-                            ershouProductID: ershouProductID.isEmpty ? (targetKind == .product ? resolvedTargetID : "") : ershouProductID,
+                            ershouTypeID: resolvedTypeID,
+                            ershouProductID: resolvedPID,
                             productConfigData: ershouConfigData,
                             linkURL: ershouLinkURL,
                             city: ershouCity,
