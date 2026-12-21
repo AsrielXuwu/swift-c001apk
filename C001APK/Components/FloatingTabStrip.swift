@@ -98,6 +98,8 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
     public let titleProvider: (Item) -> String
     public let isEdgeMinimized: Bool
     public let maxExpandedHeight: CGFloat
+    public let availableFocusAbove: CGFloat?
+    public let availableFocusBelow: CGFloat?
     public var onSelect: (Item) -> Void
     public var onReselect: ((Item) -> Void)?
     public var onFocusChanged: ((Bool) -> Void)?
@@ -110,6 +112,8 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         titleProvider: @escaping (Item) -> String,
         isEdgeMinimized: Bool = false,
         maxExpandedHeight: CGFloat = 520,
+        availableFocusAbove: CGFloat? = nil,
+        availableFocusBelow: CGFloat? = nil,
         onSelect: @escaping (Item) -> Void,
         onReselect: ((Item) -> Void)? = nil,
         onFocusChanged: ((Bool) -> Void)? = nil,
@@ -121,6 +125,8 @@ public struct FloatingCategoryWheel<Item: Identifiable & Hashable>: UIViewRepres
         self.titleProvider = titleProvider
         self.isEdgeMinimized = isEdgeMinimized
         self.maxExpandedHeight = maxExpandedHeight
+        self.availableFocusAbove = availableFocusAbove
+        self.availableFocusBelow = availableFocusBelow
         self.onSelect = onSelect
         self.onReselect = onReselect
         self.onFocusChanged = onFocusChanged
