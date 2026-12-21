@@ -1735,6 +1735,12 @@ public struct FeedSecondHandDraft: Hashable, Sendable, Codable {
     public var linkURL: String
     public var city: String
     public var province: String
+    public var location: String
+    public var longLocation: String
+    public var locationCity: String
+    public var locationCountry: String
+    public var latitude: String
+    public var longitude: String
 
     public init(
         productTitle: String = "",
@@ -1746,7 +1752,13 @@ public struct FeedSecondHandDraft: Hashable, Sendable, Codable {
         productConfigData: String = "",
         linkURL: String = "",
         city: String = "",
-        province: String = ""
+        province: String = "",
+        location: String = "",
+        longLocation: String = "",
+        locationCity: String = "",
+        locationCountry: String = "中国",
+        latitude: String = "0.0",
+        longitude: String = "0.0"
     ) {
         self.productTitle = productTitle
         self.price = price
@@ -1758,6 +1770,12 @@ public struct FeedSecondHandDraft: Hashable, Sendable, Codable {
         self.linkURL = linkURL
         self.city = city
         self.province = province
+        self.location = location
+        self.longLocation = longLocation
+        self.locationCity = locationCity
+        self.locationCountry = locationCountry
+        self.latitude = latitude
+        self.longitude = longitude
     }
 }
 

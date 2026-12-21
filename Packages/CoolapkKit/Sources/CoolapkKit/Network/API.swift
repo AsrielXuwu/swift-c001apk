@@ -2136,8 +2136,46 @@ public enum API: Sendable {
             form["ershou_product_id"] = resolvedProductID
             form["product_config_data"] = s.productConfigData.trimmingCharacters(in: .whitespacesAndNewlines)
             form["link_url"] = s.linkURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            form["city"] = s.city.trimmingCharacters(in: .whitespacesAndNewlines)
-            form["province"] = s.province.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let rawCity = s.city.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawProvince = s.province.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawLocation = s.location.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawLocationCity = s.locationCity.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawLocationCountry = s.locationCountry.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawLongLocation = s.longLocation.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedCountry = rawLocationCountry.isEmpty ? "中国" : rawLocationCountry
+            let resolvedLocation = [rawLocation, rawLocationCity, rawCity].first { !$0.isEmpty } ?? ""
+            guard !resolvedLocation.isEmpty else {
+                throw APIError.message("请选择发布位置信息")
+            }
+            let normalizedCity: String
+            if !rawCity.isEmpty {
+                normalizedCity = rawCity
+            } else if resolvedLocation.count > 2 && resolvedLocation.hasSuffix("市") {
+                normalizedCity = String(resolvedLocation.dropLast())
+            } else {
+                normalizedCity = resolvedLocation
+            }
+            let resolvedLocationCity = !rawLocationCity.isEmpty ? rawLocationCity : resolvedLocation
+            let resolvedLongLocation: String
+            if !rawLongLocation.isEmpty {
+                resolvedLongLocation = rawLongLocation
+            } else {
+                let parts = [resolvedCountry, rawProvince, resolvedLocation].filter { !$0.isEmpty }
+                resolvedLongLocation = parts.joined(separator: " +")
+            }
+            let lat = s.latitude.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lon = s.longitude.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            form["city"] = normalizedCity
+            form["province"] = rawProvince
+            form["country"] = resolvedCountry
+            form["location"] = resolvedLocation
+            form["long_location"] = resolvedLongLocation
+            form["location_city"] = resolvedLocationCity
+            form["location_country"] = resolvedCountry
+            form["latitude"] = lat.isEmpty ? "0.0" : lat
+            form["longitude"] = lon.isEmpty ? "0.0" : lon
             if targetType == "product_phone", !targetID.isEmpty {
                 form["productId"] = targetID
             }

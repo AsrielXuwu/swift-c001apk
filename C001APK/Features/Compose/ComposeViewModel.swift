@@ -104,10 +104,10 @@ public final class ComposeViewModel {
     public var threeDMarkScoreInput = ""
     public var feedbackLevel = "2"
 
-    // Rich article state
+    // Rich article state (primary paragraph shares `text` so editor never unmounts on mode switches)
     public var articleTitle = ""
     public var articleCover: PickedImage?
-    public var articleBlocks: [ArticleBlock] = [ArticleBlock()]
+    public var articleBlocks: [ArticleBlock] = []
 
     // Rating state
     public var ratingScore = 5
@@ -127,6 +127,12 @@ public final class ComposeViewModel {
     public var ershouLinkURL = ""
     public var ershouCity = ""
     public var ershouProvince = ""
+    public var ershouLocation = ""
+    public var ershouLongLocation = ""
+    public var ershouLocationCity = ""
+    public var ershouLocationCountry = "中国"
+    public var ershouLatitude = "0.0"
+    public var ershouLongitude = "0.0"
     public var secondHandBrands: [SecondHandCategoryItem] = []
     public var secondHandProducts: [SecondHandCategoryItem] = []
     public var selectedSecondHandBrandID = ""
@@ -316,7 +322,9 @@ public final class ComposeViewModel {
         let activeSourceText: String
         if publishKind == .article {
             let blockText = articleBlocks.filter { !$0.isImage }.map(\.text).joined(separator: "\n")
-            activeSourceText = articleTitle.isEmpty ? blockText : "\(articleTitle)\n\(blockText)"
+            activeSourceText = [articleTitle, text, blockText]
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
         } else {
             activeSourceText = text
         }
@@ -446,9 +454,6 @@ public final class ComposeViewModel {
 
     public func removeArticleBlock(id: UUID) {
         articleBlocks.removeAll { $0.id == id }
-        if !articleBlocks.contains(where: { !$0.isImage }) {
-            articleBlocks.append(ArticleBlock())
-        }
     }
 
     public func removeImage(id: UUID) {
@@ -560,6 +565,12 @@ public final class ComposeViewModel {
 
     private func buildArticleJSONPayload() async throws -> String {
         var models: [[String: String]] = []
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            models.append([
+                "type": "text",
+                "message": text
+            ])
+        }
         for idx in articleBlocks.indices {
             if articleBlocks[idx].isImage {
                 guard let img = articleBlocks[idx].image else { continue }
@@ -579,12 +590,6 @@ public final class ComposeViewModel {
                     ])
                 }
             }
-        }
-        if models.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            models.append([
-                "type": "text",
-                "message": text
-            ])
         }
         guard !models.isEmpty else {
             throw APIError.message("请填写图文正文或插入图片")
@@ -620,6 +625,11 @@ public final class ComposeViewModel {
                 }
                 if FeedItem.parseNumericPriceString(ershouPrice) <= 0 {
                     appState.showToast("请填写有效的二手价格")
+                    return false
+                }
+                if ershouCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && ershouLocation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    appState.showToast("请选择发布位置")
                     return false
                 }
             case .answer:
@@ -723,7 +733,13 @@ public final class ComposeViewModel {
                             productConfigData: ershouConfigData,
                             linkURL: ershouLinkURL,
                             city: ershouCity,
-                            province: ershouProvince
+                            province: ershouProvince,
+                            location: ershouLocation,
+                            longLocation: ershouLongLocation,
+                            locationCity: ershouLocationCity,
+                            locationCountry: ershouLocationCountry,
+                            latitude: ershouLatitude,
+                            longitude: ershouLongitude
                         )
                     )
                     try await API.createFeed(request: req)

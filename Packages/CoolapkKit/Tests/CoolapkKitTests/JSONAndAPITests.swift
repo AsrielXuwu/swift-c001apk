@@ -240,7 +240,9 @@ final class JSONAndAPITests: XCTestCase {
                 dealType: 2,
                 ershouProductID: "4062",
                 linkURL: "https://h5.m.goofish.com/item?id=123",
-                city: "上海"
+                city: "上海",
+                province: "上海",
+                location: "上海市"
             )
         ))
         XCTAssertEqual(ershouForm["type"], "ershou")
@@ -251,6 +253,18 @@ final class JSONAndAPITests: XCTestCase {
         XCTAssertEqual(ershouForm["is_face_deal"], "1")
         XCTAssertEqual(ershouForm["ershou_product_id"], "4062")
         XCTAssertEqual(ershouForm["city"], "上海")
+        XCTAssertEqual(ershouForm["province"], "上海")
+        XCTAssertEqual(ershouForm["location"], "上海市")
+        XCTAssertEqual(ershouForm["location_city"], "上海市")
+        XCTAssertEqual(ershouForm["location_country"], "中国")
+        XCTAssertEqual(ershouForm["long_location"], "中国 +上海 +上海市")
+
+        // Missing location throws for ershou
+        XCTAssertThrowsError(try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .ershou,
+            message: "无定位",
+            secondHand: FeedSecondHandDraft(productTitle: "测试机型", price: "1000")
+        )))
 
         let productFeedForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
             kind: .feed,

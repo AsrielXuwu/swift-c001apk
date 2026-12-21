@@ -1,4 +1,5 @@
 import CoolapkKit
+import CoreLocation
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -71,6 +72,7 @@ public struct ComposeSheet: View {
     @State private var showGoodsPickerPopover = false
     @State private var showDyhPickerPopover = false
     @State private var showErshouPickerPopover = false
+    @State private var showErshouLocationPopover = false
     @State private var keyboardOverlapHeight: CGFloat = 0
     @State private var isInputFocused = false
     @FocusState private var isArticleTitleFocused: Bool
@@ -132,6 +134,7 @@ public struct ComposeSheet: View {
         switch mode {
         case .newFeed, .contextualFeed:
             switch viewModel.publishKind {
+            case .article: return "开始写图文正文，可随时在下方插入图片段落…"
             case .rating: return "写下你的真实使用评价…"
             case .ershou: return "描述成色、箱说配件、瑕疵或交易说明…"
             case .answer: return "写下你的回答…"
@@ -158,22 +161,18 @@ public struct ComposeSheet: View {
             .tint(themeColor)
             .onAppear {
                 viewModel.applyInitialContext(from: mode)
-                if !isQuickReply && viewModel.publishKind == .article {
-                    isInputFocused = false
-                    isArticleTitleFocused = true
-                } else {
-                    isInputFocused = true
-                }
+                activeArticleBlockID = nil
+                isArticleTitleFocused = false
+                isInputFocused = true
             }
-            .onChange(of: viewModel.publishKind) { _, nextKind in
+            .onChange(of: viewModel.publishKind) { _, _ in
                 guard !isQuickReply else { return }
-                if nextKind == .article {
-                    isInputFocused = false
-                    isArticleTitleFocused = true
-                } else {
+                activeArticleBlockID = nil
+                if isArticleTitleFocused {
                     isArticleTitleFocused = false
-                    isInputFocused = true
                 }
+                isInputFocused = true
+                editorController.focus()
             }
             .task {
                 await viewModel.loadRecommendTagsIfNeeded()
@@ -327,6 +326,11 @@ public struct ComposeSheet: View {
         activeKeyWindow()?.safeAreaInsets.top ?? 0
     }
 
+    private func currentTargetPopoverHeight() -> CGFloat {
+        let windowHeight = activeKeyWindow()?.bounds.height ?? 844
+        return min(296, max(220, windowHeight * 0.34))
+    }
+
     private func updateKeyboardOverlap(from notification: Notification, hiding: Bool = false) {
         let duration = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
         let curveRaw = (notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int) ?? 7
@@ -435,11 +439,12 @@ public struct ComposeSheet: View {
                             .foregroundStyle(viewModel.targetKind == nil ? Color.secondary : themeColor)
                         }
                         .buttonStyle(.plain)
-                        .popover(isPresented: $showTargetPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                        .popover(isPresented: $showTargetPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                             ComposeTargetPickerPopover(
                                 currentKind: viewModel.targetKind,
                                 currentTargetID: viewModel.targetID,
                                 accentColor: themeColor,
+                                maxHeight: currentTargetPopoverHeight(),
                                 onSelect: { kind, id, title, logo, subTabs, allowRate in
                                     viewModel.applyTargetSelection(
                                         kind: kind,
@@ -543,7 +548,7 @@ public struct ComposeSheet: View {
                     }
                 }
                 .padding(.horizontal, 4)
-                .padding(.vertical, 4)
+                .padding(.vertical, 7)
             }
         }
         .scrollEdgeEffectHidden(true)
@@ -585,33 +590,31 @@ public struct ComposeSheet: View {
     private var composeScrollableFields: some View {
         VStack(spacing: 10) {
             if !isQuickReply && viewModel.publishKind == .article {
-                articleComposerSection
+                articleHeaderSection
+            } else if !isQuickReply && viewModel.publishKind == .answer && !viewModel.questionTitle.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "questionmark.bubble")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(themeColor)
+                    Text(viewModel.questionTitle)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else if !isQuickReply && viewModel.publishKind == .rating {
+                ratingComposerHeader
+            } else if !isQuickReply && viewModel.publishKind == .ershou {
+                ershouComposerSection
+            }
+
+            mainTextEditorCard
+
+            if !isQuickReply && viewModel.publishKind == .article {
+                articleContinuationSection
             } else {
-                if !isQuickReply && viewModel.publishKind == .answer && !viewModel.questionTitle.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "questionmark.bubble")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(themeColor)
-                        Text(viewModel.questionTitle)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(10)
-                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
-                if !isQuickReply && viewModel.publishKind == .rating {
-                    ratingComposerHeader
-                }
-
-                if !isQuickReply && viewModel.publishKind == .ershou {
-                    ershouComposerSection
-                }
-
-                mainTextEditorCard
-
                 if !viewModel.pickedImages.isEmpty {
                     pickedImagesStrip
                 }
@@ -629,18 +632,32 @@ public struct ComposeSheet: View {
 
     private var mainTextEditorCard: some View {
         let hasCompactHeader = !isQuickReply && (
-            viewModel.publishKind == .rating
+            viewModel.publishKind == .article
+                || viewModel.publishKind == .rating
                 || viewModel.publishKind == .ershou
                 || (viewModel.publishKind == .feed && viewModel.targetKind == .product && viewModel.subTabOption != .none)
         )
-        let minHeight: CGFloat = isQuickReply ? 104 : (hasCompactHeader ? 92 : 136)
+        let minHeight: CGFloat = isQuickReply ? 104 : (hasCompactHeader ? 88 : 136)
         let minLines = isQuickReply ? 4 : (hasCompactHeader ? 3 : 5)
         let maxLines = isQuickReply ? 7 : 18
+
+        let primaryFocusBinding = Binding<Bool>(
+            get: { activeArticleBlockID == nil && isInputFocused },
+            set: { focused in
+                if focused {
+                    activeArticleBlockID = nil
+                    isArticleTitleFocused = false
+                    isInputFocused = true
+                } else if activeArticleBlockID == nil {
+                    isInputFocused = false
+                }
+            }
+        )
 
         return RichEmojiTextEditor(
             placeholderText,
             text: $viewModel.text,
-            isFocused: $isInputFocused,
+            isFocused: primaryFocusBinding,
             controller: editorController,
             textStyle: .body,
             minLines: minLines,
@@ -655,6 +672,8 @@ public struct ComposeSheet: View {
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture {
             activeArticleBlockID = nil
+            isArticleTitleFocused = false
+            isInputFocused = true
             editorController.focus()
         }
     }
@@ -716,7 +735,7 @@ public struct ComposeSheet: View {
         }
     }
 
-    private var articleComposerSection: some View {
+    private var articleHeaderSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("请输入图文标题（必填）", text: $viewModel.articleTitle)
                 .font(.headline)
@@ -757,9 +776,12 @@ public struct ComposeSheet: View {
                 }
                 Spacer(minLength: 0)
             }
+        }
+    }
 
+    private var articleContinuationSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach($viewModel.articleBlocks) { $block in
-                let index = viewModel.articleBlocks.firstIndex(where: { $0.id == block.id }) ?? 0
                 if block.isImage, let img = block.image {
                     VStack(alignment: .leading, spacing: 6) {
                         ZStack(alignment: .topTrailing) {
@@ -791,6 +813,7 @@ public struct ComposeSheet: View {
                         set: { focused in
                             if focused {
                                 activeArticleBlockID = blockID
+                                isArticleTitleFocused = false
                                 isInputFocused = true
                             } else if activeArticleBlockID == blockID {
                                 isInputFocused = false
@@ -799,7 +822,7 @@ public struct ComposeSheet: View {
                     )
                     ZStack(alignment: .topTrailing) {
                         RichEmojiTextEditor(
-                            index == 0 ? "开始写图文正文，可随时在下方插入图片段落…" : "继续编辑文字段落…",
+                            "继续编辑文字段落…",
                             text: $block.text,
                             isFocused: blockFocus,
                             controller: blockController,
@@ -814,19 +837,22 @@ public struct ComposeSheet: View {
                         )
                         .onTapGesture {
                             activeArticleBlockID = blockID
+                            isArticleTitleFocused = false
+                            isInputFocused = true
                             blockController.focus()
                         }
 
-                        if viewModel.articleBlocks.filter({ !$0.isImage }).count > 1 {
-                            Button {
-                                viewModel.removeArticleBlock(id: blockID)
-                            } label: {
-                                Image(systemName: "minus.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                        Button {
+                            if activeArticleBlockID == blockID {
+                                activeArticleBlockID = nil
                             }
-                            .padding(8)
+                            viewModel.removeArticleBlock(id: blockID)
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
+                        .padding(8)
                     }
                 }
             }
@@ -977,11 +1003,42 @@ public struct ComposeSheet: View {
                 }
                 .buttonStyle(.plain)
 
-                TextField("城市（可选）", text: $viewModel.ershouCity)
-                    .font(.subheadline)
+                let hasLocation = !viewModel.ershouCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !viewModel.ershouLocation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let locationLabel = !viewModel.ershouCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? viewModel.ershouCity
+                    : (viewModel.ershouLocation.isEmpty ? "选择位置" : viewModel.ershouLocation)
+                Button {
+                    showErshouLocationPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: hasLocation ? "location.fill" : "location")
+                            .font(.caption.weight(.semibold))
+                        Text(locationLabel)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                    }
                     .padding(.horizontal, 10)
-                    .frame(width: 96, height: 36)
-                    .background(Color(.secondarySystemGroupedBackground).opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .frame(minWidth: 92, maxWidth: 124)
+                    .frame(height: 36)
+                    .background(
+                        hasLocation ? themeColor.opacity(0.16) : Color(.secondarySystemGroupedBackground).opacity(0.68),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .foregroundStyle(hasLocation ? themeColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showErshouLocationPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                    ComposeErshouLocationPopover(
+                        viewModel: viewModel,
+                        appState: appState,
+                        accentColor: themeColor,
+                        maxHeight: currentTargetPopoverHeight()
+                    ) {
+                        showErshouLocationPopover = false
+                    }
+                    .presentationCompactAdaptation(.popover)
+                }
             }
 
             TextField("交易链接（闲鱼/转转等，可选）", text: $viewModel.ershouLinkURL)
@@ -1130,32 +1187,31 @@ public struct ComposeSheet: View {
             && viewModel.articleBlocks.first(where: { $0.id == activeArticleBlockID && !$0.isImage })?.controller.isComposing == true
         let topics = viewModel.recommendedTopicSuggestions(isComposing: editorController.isComposing || activeBlockComposing)
         if !topics.isEmpty {
-            let tint = themeColor
             ScrollView(.horizontal, showsIndicators: false) {
                 GlassEffectContainer(spacing: 6) {
                     HStack(spacing: 6) {
-                        ForEach(Array(topics.enumerated()), id: \.element) { idx, tag in
-                            let isFirst = idx == 0
+                        ForEach(topics, id: \.self) { tag in
                             Button {
                                 insertIntoActiveEditor(" #\(tag)# ")
                             } label: {
                                 Text("#\(tag)#")
-                                    .font(.caption.weight(isFirst ? .semibold : .medium))
+                                    .font(.caption.weight(.medium))
                                     .padding(.horizontal, 10)
                                     .frame(height: 28)
                                     .contentShape(Capsule())
                                     .glassEffect(.regular.interactive(), in: .capsule)
-                                    .foregroundStyle(isFirst ? tint : Color.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
                             .contentShape(Capsule())
                         }
                     }
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 6)
                 }
             }
             .scrollEdgeEffectHidden(true)
-            .frame(height: 30)
+            .frame(height: 40)
         }
     }
 
@@ -1173,15 +1229,14 @@ public struct ComposeSheet: View {
                 block.controller.resignFocus()
             }
             resignComposeKeyboardImmediately()
-        } else if !isQuickReply && viewModel.publishKind == .article {
-            if let blockID = activeArticleBlockID,
-               let block = viewModel.articleBlocks.first(where: { $0.id == blockID && !$0.isImage }) {
-                isInputFocused = true
-                block.controller.focus()
-            } else {
-                isArticleTitleFocused = true
-            }
+        } else if !isQuickReply && viewModel.publishKind == .article,
+                  let blockID = activeArticleBlockID,
+                  let block = viewModel.articleBlocks.first(where: { $0.id == blockID && !$0.isImage }) {
+            isInputFocused = true
+            block.controller.focus()
         } else {
+            activeArticleBlockID = nil
+            isArticleTitleFocused = false
             isInputFocused = true
             editorController.focus()
         }
@@ -1189,8 +1244,8 @@ public struct ComposeSheet: View {
 
     private func insertIntoActiveEditor(_ text: String) {
         if !isQuickReply && viewModel.publishKind == .article,
-           let targetBlock = viewModel.articleBlocks.first(where: { $0.id == activeArticleBlockID && !$0.isImage })
-            ?? viewModel.articleBlocks.last(where: { !$0.isImage }) {
+           let blockID = activeArticleBlockID,
+           let targetBlock = viewModel.articleBlocks.first(where: { $0.id == blockID && !$0.isImage }) {
             if targetBlock.controller.coordinator != nil || targetBlock.controller.textView != nil {
                 targetBlock.controller.insert(text)
             } else if let idx = viewModel.articleBlocks.firstIndex(where: { $0.id == targetBlock.id }) {
@@ -1325,23 +1380,22 @@ public struct ComposeSheet: View {
                                 }
                             }
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "tag")
-                                    .font(.caption2.weight(.semibold))
-                                Text(viewModel.subTabTitle(for: viewModel.subTabOption))
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 10)
-                            .frame(height: 36)
-                            .contentShape(Capsule())
-                            .glassEffect(.regular.interactive(), in: .capsule)
-                            .foregroundStyle(viewModel.subTabOption == .none ? Color.secondary : themeColor)
+                            Image(systemName: "tag")
+                                .font(.body.weight(.semibold))
+                                .frame(width: 40, height: 40)
+                                .contentShape(Circle())
+                                .glassEffect(.regular.interactive(), in: .circle)
+                                .foregroundStyle(viewModel.subTabOption == .none ? Color.primary : moreTint)
                         }
                         .buttonStyle(.plain)
-                        .contentShape(Capsule())
+                        .contentShape(Circle())
+                        .accessibilityLabel("动态类型：\(viewModel.subTabTitle(for: viewModel.subTabOption))")
                     }
 
+                    let hasActiveMoreOption = viewModel.isSelfOnly
+                        || viewModel.originalType > 0
+                        || !viewModel.selectedGoodsURL.isEmpty
+                        || !viewModel.selectedDyhID.isEmpty
                     Menu {
                         Section("可见范围") {
                             Button {
@@ -1389,20 +1443,16 @@ public struct ComposeSheet: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: viewModel.isSelfOnly ? "lock.fill" : "slider.horizontal.3")
-                                .font(.caption2.weight(.semibold))
-                            Text(viewModel.isSelfOnly ? "仅自己" : (viewModel.originalType > 0 ? viewModel.declarationLabel : "更多"))
-                                .font(.caption.weight(.semibold))
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
-                        .contentShape(Capsule())
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .foregroundStyle((viewModel.isSelfOnly || viewModel.originalType > 0) ? themeColor : Color.secondary)
+                        Image(systemName: viewModel.isSelfOnly ? "lock.fill" : "slider.horizontal.3")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .glassEffect(.regular.interactive(), in: .circle)
+                            .foregroundStyle(hasActiveMoreOption ? moreTint : Color.primary)
                     }
                     .buttonStyle(.plain)
-                    .contentShape(Capsule())
+                    .contentShape(Circle())
+                    .accessibilityLabel("更多选项")
                     .popover(isPresented: $showGoodsPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                         ComposeGoodsPickerPopover(
                             appState: appState,
@@ -1616,6 +1666,7 @@ private struct ComposeTargetPickerPopover: View {
     let currentKind: ComposeTargetKind?
     let currentTargetID: String
     let accentColor: Color
+    var maxHeight: CGFloat = 276
     let onSelect: (ComposeTargetKind, String, String, String, [ProductSubTabMetadata], Bool) -> Void
     let onClear: () -> Void
 
@@ -1799,7 +1850,7 @@ private struct ComposeTargetPickerPopover: View {
             .scrollEdgeEffectHidden(true)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 316, height: 296, alignment: .top)
+        .frame(width: 316, height: maxHeight, alignment: .top)
         .clipped()
         .tint(accentColor)
         .onAppear {
@@ -2105,6 +2156,431 @@ private struct ComposeErshouPickerPopover: View {
             .scrollEdgeEffectHidden(true)
         }
         .frame(width: 300, height: 280, alignment: .top)
+        .clipped()
+        .tint(accentColor)
+    }
+}
+
+private struct ComposeLocationCityEntry: Identifiable, Hashable {
+    let province: String
+    let city: String
+    let displayLocation: String
+
+    var id: String { "\(province)-\(city)" }
+}
+
+private struct ComposeLocationProvinceGroup: Identifiable, Hashable {
+    let province: String
+    let cities: [ComposeLocationCityEntry]
+
+    var id: String { province }
+
+    static let allProvinces: [ComposeLocationProvinceGroup] = {
+        let raw: [(String, [String])] = [
+            ("北京", ["北京"]),
+            ("上海", ["上海"]),
+            ("天津", ["天津"]),
+            ("重庆", ["重庆"]),
+            ("广东", ["广州", "深圳", "珠海", "汕头", "佛山", "韶关", "湛江", "肇庆", "江门", "茂名", "惠州", "梅州", "汕尾", "河源", "阳江", "清远", "东莞", "中山", "潮州", "揭阳", "云浮"]),
+            ("江苏", ["南京", "无锡", "徐州", "常州", "苏州", "南通", "连云港", "淮安", "盐城", "扬州", "镇江", "泰州", "宿迁"]),
+            ("浙江", ["杭州", "宁波", "温州", "嘉兴", "湖州", "绍兴", "金华", "衢州", "舟山", "台州", "丽水"]),
+            ("四川", ["成都", "自贡", "攀枝花", "泸州", "德阳", "绵阳", "广元", "遂宁", "内江", "乐山", "南充", "眉山", "宜宾", "广安", "达州", "雅安", "巴中", "资阳"]),
+            ("湖北", ["武汉", "黄石", "十堰", "宜昌", "襄阳", "鄂州", "荆门", "孝感", "荆州", "黄冈", "咸宁", "随州"]),
+            ("湖南", ["长沙", "株洲", "湘潭", "衡阳", "邵阳", "岳阳", "常德", "张家界", "益阳", "郴州", "永州", "怀化", "娄底"]),
+            ("山东", ["济南", "青岛", "淄博", "枣庄", "东营", "烟台", "潍坊", "济宁", "泰安", "威海", "日照", "临沂", "德州", "聊城", "滨州", "菏泽"]),
+            ("福建", ["福州", "厦门", "莆田", "三明", "泉州", "漳州", "南平", "龙岩", "宁德"]),
+            ("安徽", ["合肥", "芜湖", "蚌埠", "淮南", "马鞍山", "淮北", "铜陵", "安庆", "黄山", "滁州", "阜阳", "宿州", "六安", "亳州", "池州", "宣城"]),
+            ("河南", ["郑州", "开封", "洛阳", "平顶山", "安阳", "鹤壁", "新乡", "焦作", "濮阳", "许昌", "漯河", "三门峡", "南阳", "商丘", "信阳", "周口", "驻马店"]),
+            ("河北", ["石家庄", "唐山", "秦皇岛", "邯郸", "邢台", "保定", "张家口", "承德", "沧州", "廊坊", "衡水"]),
+            ("陕西", ["西安", "铜川", "宝鸡", "咸阳", "渭南", "延安", "汉中", "榆林", "安康", "商洛"]),
+            ("江西", ["南昌", "景德镇", "萍乡", "九江", "新余", "鹰潭", "赣州", "吉安", "宜春", "抚州", "上饶"]),
+            ("辽宁", ["沈阳", "大连", "鞍山", "抚顺", "本溪", "丹东", "锦州", "营口", "阜新", "辽阳", "盘锦", "铁岭", "朝阳", "葫芦岛"]),
+            ("吉林", ["长春", "吉林", "四平", "辽源", "通化", "白山", "松原", "白城"]),
+            ("黑龙江", ["哈尔滨", "齐齐哈尔", "鸡西", "鹤岗", "双鸭山", "大庆", "伊春", "佳木斯", "七台河", "牡丹江", "黑河", "绥化"]),
+            ("山西", ["太原", "大同", "阳泉", "长治", "晋城", "朔州", "晋中", "运城", "忻州", "临汾", "吕梁"]),
+            ("云南", ["昆明", "曲靖", "玉溪", "保山", "昭通", "丽江", "普洱", "临沧"]),
+            ("贵州", ["贵阳", "六盘水", "遵义", "安顺", "毕节", "铜仁"]),
+            ("广西", ["南宁", "柳州", "桂林", "梧州", "北海", "防城港", "钦州", "贵港", "玉林", "百色", "贺州", "河池", "来宾", "崇左"]),
+            ("甘肃", ["兰州", "嘉峪关", "金昌", "白银", "天水", "武威", "张掖", "平凉", "酒泉", "庆阳", "定西", "陇南"]),
+            ("海南", ["海口", "三亚", "三沙", "儋州"]),
+            ("内蒙古", ["呼和浩特", "包头", "乌海", "赤峰", "通辽", "鄂尔多斯", "呼伦贝尔", "巴彦淖尔", "乌兰察布"]),
+            ("新疆", ["乌鲁木齐", "克拉玛依", "吐鲁番", "哈密"]),
+            ("宁夏", ["银川", "石嘴山", "吴忠", "固原", "中卫"]),
+            ("青海", ["西宁", "海东"]),
+            ("西藏", ["拉萨", "日喀则", "昌都", "林芝", "山南", "那曲"]),
+            ("香港", ["香港"]),
+            ("澳门", ["澳门"]),
+            ("台湾", ["台北", "新北", "桃园", "台中", "台南", "高雄"])
+        ]
+        return raw.map { province, cityNames in
+            let entries = cityNames.map { city in
+                let suffixed = ["香港", "澳门", "台北", "新北", "桃园", "台中", "台南", "高雄"].contains(city)
+                    ? city
+                    : "\(city)市"
+                return ComposeLocationCityEntry(province: province, city: city, displayLocation: suffixed)
+            }
+            return ComposeLocationProvinceGroup(province: province, cities: entries)
+        }
+    }()
+
+    static let allCities: [ComposeLocationCityEntry] = allProvinces.flatMap(\.cities)
+}
+
+@MainActor
+private final class ComposeErshouLocationFetcher: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private var continuation: CheckedContinuation<(Double, Double), Error>?
+    private var timeoutTask: Task<Void, Never>?
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    }
+
+    func fetchCurrentLocation() async throws -> (
+        province: String,
+        city: String,
+        location: String,
+        longLocation: String,
+        country: String,
+        lat: String,
+        lon: String
+    ) {
+        let status = manager.authorizationStatus
+        if status == .denied || status == .restricted {
+            throw APIError.message("请在系统设置中开启定位权限，或直接在下方选择城市")
+        }
+
+        let (lat, lon): (Double, Double) = try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            self.timeoutTask?.cancel()
+            self.timeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard let self, let pending = self.continuation else { return }
+                self.continuation = nil
+                self.manager.stopUpdatingLocation()
+                pending.resume(throwing: APIError.message("获取定位超时，请手动选择城市"))
+            }
+            if status == .notDetermined {
+                self.manager.requestWhenInUseAuthorization()
+            } else {
+                self.manager.requestLocation()
+            }
+        }
+        timeoutTask?.cancel()
+        timeoutTask = nil
+
+        let coordinateLocation = CLLocation(latitude: lat, longitude: lon)
+        let geocoder = CLGeocoder()
+        let placemarks = try await geocoder.reverseGeocodeLocation(
+            coordinateLocation,
+            preferredLocale: Locale(identifier: "zh_CN")
+        )
+        guard let mark = placemarks.first else {
+            throw APIError.message("未能解析当前城市，请手动选择")
+        }
+
+        let rawCountry = (mark.country?.isEmpty == false) ? mark.country! : "中国"
+        let rawProvince = Self.normalizeProvince(mark.administrativeArea ?? "")
+        let rawLocality = (mark.locality?.isEmpty == false) ? mark.locality! : (mark.administrativeArea ?? "")
+        let shortCity = Self.stripCitySuffix(rawLocality)
+        let displayLocation = rawLocality.isEmpty ? shortCity : rawLocality
+
+        var longParts: [String] = [rawCountry]
+        if !rawLocality.isEmpty { longParts.append(rawLocality) }
+        if let sub = mark.subLocality, !sub.isEmpty { longParts.append(sub) }
+        if let street = mark.thoroughfare, !street.isEmpty { longParts.append(street) }
+
+        return (
+            province: rawProvince,
+            city: shortCity,
+            location: displayLocation,
+            longLocation: longParts.joined(separator: " +"),
+            country: rawCountry,
+            lat: String(format: "%.6f", lat),
+            lon: String(format: "%.6f", lon)
+        )
+    }
+
+    private static func normalizeProvince(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for suffix in ["壮族自治区", "回族自治区", "维吾尔自治区", "特别行政区", "自治区", "省", "市"] {
+            if s.hasSuffix(suffix), s.count > suffix.count {
+                s = String(s.dropLast(suffix.count))
+                break
+            }
+        }
+        return s
+    }
+
+    private static func stripCitySuffix(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasSuffix("市"), s.count > 2 {
+            return String(s.dropLast())
+        }
+        return s
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        Task { @MainActor [weak self] in
+            guard let self, self.continuation != nil else { return }
+            switch status {
+            case .authorizedWhenInUse, .authorizedAlways:
+                self.manager.requestLocation()
+            case .denied, .restricted:
+                if let pending = self.continuation {
+                    self.continuation = nil
+                    self.timeoutTask?.cancel()
+                    pending.resume(throwing: APIError.message("未获得定位权限，请直接在下方选择城市"))
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let latest = locations.last else { return }
+        let lat = latest.coordinate.latitude
+        let lon = latest.coordinate.longitude
+        Task { @MainActor [weak self] in
+            guard let self, let pending = self.continuation else { return }
+            self.continuation = nil
+            self.timeoutTask?.cancel()
+            pending.resume(returning: (lat, lon))
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {
+        let desc = error.localizedDescription
+        Task { @MainActor [weak self] in
+            guard let self, let pending = self.continuation else { return }
+            self.continuation = nil
+            self.timeoutTask?.cancel()
+            pending.resume(throwing: APIError.message("定位失败（\(desc)），请手动选择城市"))
+        }
+    }
+}
+
+private struct ComposeErshouLocationPopover: View {
+    @Bindable var viewModel: ComposeViewModel
+    let appState: AppState
+    let accentColor: Color
+    var maxHeight: CGFloat = 276
+    let onPicked: () -> Void
+
+    @State private var keyword = ""
+    @State private var selectedProvince: ComposeLocationProvinceGroup?
+    @State private var isLocating = false
+    @State private var locateError = ""
+    @State private var locationFetcher = ComposeErshouLocationFetcher()
+
+    private var trimmedKeyword: String {
+        keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredCities: [ComposeLocationCityEntry] {
+        guard !trimmedKeyword.isEmpty else { return [] }
+        let q = trimmedKeyword.lowercased()
+        return ComposeLocationProvinceGroup.allCities.filter {
+            $0.city.lowercased().contains(q)
+                || $0.province.lowercased().contains(q)
+                || $0.displayLocation.lowercased().contains(q)
+        }
+    }
+
+    private func applyCity(_ entry: ComposeLocationCityEntry) {
+        viewModel.ershouProvince = entry.province
+        viewModel.ershouCity = entry.city
+        viewModel.ershouLocation = entry.displayLocation
+        viewModel.ershouLocationCity = entry.displayLocation
+        viewModel.ershouLocationCountry = "中国"
+        if entry.province == entry.city {
+            viewModel.ershouLongLocation = "中国 +\(entry.displayLocation)"
+        } else {
+            viewModel.ershouLongLocation = "中国 +\(entry.province) +\(entry.displayLocation)"
+        }
+        viewModel.ershouLatitude = "0.0"
+        viewModel.ershouLongitude = "0.0"
+        onPicked()
+    }
+
+    private func locateNow() async {
+        guard !isLocating else { return }
+        isLocating = true
+        locateError = ""
+        defer { isLocating = false }
+        do {
+            let result = try await locationFetcher.fetchCurrentLocation()
+            viewModel.ershouProvince = result.province
+            viewModel.ershouCity = result.city
+            viewModel.ershouLocation = result.location
+            viewModel.ershouLocationCity = result.location
+            viewModel.ershouLongLocation = result.longLocation
+            viewModel.ershouLocationCountry = result.country
+            viewModel.ershouLatitude = result.lat
+            viewModel.ershouLongitude = result.lon
+            onPicked()
+        } catch {
+            let msg = error.localizedDescription
+            locateError = msg
+            appState.showToast(msg)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ComposePopoverSearchField(
+                prompt: "搜索省份或城市…",
+                text: $keyword,
+                accentColor: accentColor
+            )
+
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    Button {
+                        Task { await locateNow() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "location.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(accentColor)
+                            Text(isLocating ? "正在获取当前定位…" : "使用当前定位")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(accentColor)
+                            Spacer()
+                            if isLocating {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                        }
+                        .padding(10)
+                        .background(accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLocating)
+
+                    if !locateError.isEmpty {
+                        Text(locateError)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                    }
+
+                    if !trimmedKeyword.isEmpty {
+                        if filteredCities.isEmpty {
+                            Text("未找到匹配城市")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 24)
+                        } else {
+                            ForEach(filteredCities) { entry in
+                                let isPicked = viewModel.ershouCity == entry.city && viewModel.ershouProvince == entry.province
+                                Button {
+                                    applyCity(entry)
+                                } label: {
+                                    HStack {
+                                        Text(entry.province == entry.city ? entry.displayLocation : "\(entry.province) · \(entry.displayLocation)")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(isPicked ? accentColor : Color.primary)
+                                        Spacer()
+                                        if isPicked {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(accentColor)
+                                        }
+                                    }
+                                    .padding(10)
+                                    .background(
+                                        isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    } else if let province = selectedProvince {
+                        Button("← 返回省份列表") {
+                            withAnimation(.snappy(duration: 0.18)) {
+                                selectedProvince = nil
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(accentColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+
+                        ForEach(province.cities) { entry in
+                            let isPicked = viewModel.ershouCity == entry.city && viewModel.ershouProvince == entry.province
+                            Button {
+                                applyCity(entry)
+                            } label: {
+                                HStack {
+                                    Text(entry.displayLocation)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(isPicked ? accentColor : Color.primary)
+                                    Spacer()
+                                    if isPicked {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(accentColor)
+                                    }
+                                }
+                                .padding(10)
+                                .background(
+                                    isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } else {
+                        ForEach(ComposeLocationProvinceGroup.allProvinces) { group in
+                            let isCurrentProvince = viewModel.ershouProvince == group.province
+                            Button {
+                                if group.cities.count == 1, let only = group.cities.first {
+                                    applyCity(only)
+                                } else {
+                                    withAnimation(.snappy(duration: 0.18)) {
+                                        selectedProvince = group
+                                    }
+                                }
+                            } label: {
+                                HStack {
+                                    Text(group.province)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(isCurrentProvince ? accentColor : Color.primary)
+                                    Spacer()
+                                    if group.cities.count > 1 {
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption)
+                                            .foregroundStyle(isCurrentProvince ? accentColor : Color.secondary)
+                                    } else if isCurrentProvince {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(accentColor)
+                                    }
+                                }
+                                .padding(10)
+                                .background(
+                                    isCurrentProvince ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+            .scrollEdgeEffectHidden(true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 300, height: maxHeight, alignment: .top)
         .clipped()
         .tint(accentColor)
     }
