@@ -655,6 +655,66 @@ public enum API: Sendable {
         try await dataListFollowingFlexListWithMetadata(url: url, page: page, extra: extra).items
     }
 
+    private static func extractQueryParams(from rawURL: String) -> [String: String] {
+        var result: [String: String] = [:]
+        var stack: [String] = [rawURL]
+        var visited = Set<String>()
+        while let current = stack.popLast(), visited.insert(current).inserted {
+            let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let normalized = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+            let prefixed = (normalized.contains("?") && !normalized.hasPrefix("/") && !normalized.hasPrefix("http"))
+                ? "/" + normalized
+                : normalized
+            let comps = URLComponents(string: prefixed)
+                ?? prefixed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URLComponents.init(string:))
+            if let items = comps?.queryItems {
+                for item in items {
+                    let val = (item.value ?? "").removingPercentEncoding ?? (item.value ?? "")
+                    if !val.isEmpty, result[item.name] == nil {
+                        result[item.name] = val
+                    }
+                    if item.name == "url", !val.isEmpty {
+                        stack.append(val)
+                    }
+                    if item.name == "extraData",
+                       let data = val.data(using: .utf8),
+                       let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        for (k, v) in dict {
+                            if let str = v as? String, !str.isEmpty, result[k] == nil {
+                                result[k] = str
+                            }
+                        }
+                    }
+                }
+            } else if let qIndex = normalized.firstIndex(of: "?") {
+                let queryPart = String(normalized[normalized.index(after: qIndex)...])
+                for pair in queryPart.split(separator: "&") {
+                    let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+                    guard parts.count == 2 else { continue }
+                    let key = (parts[0].removingPercentEncoding ?? parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let val = (parts[1].removingPercentEncoding ?? parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !key.isEmpty && !val.isEmpty && result[key] == nil {
+                        result[key] = val
+                    }
+                    if key == "url", !val.isEmpty {
+                        stack.append(val)
+                    }
+                    if key == "extraData",
+                       let data = val.data(using: .utf8),
+                       let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        for (k, v) in dict {
+                            if let str = v as? String, !str.isEmpty, result[k] == nil {
+                                result[k] = str
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     public static func extractPagePublishMetadata(
         from items: [JSON],
         link: String = "",
@@ -665,6 +725,11 @@ public enum API: Sendable {
         var allExtra = parsed.extra
         for (k, v) in extra where allExtra[k] == nil {
             allExtra[k] = v
+        }
+        for candidate in [link, parsed.url] where !candidate.isEmpty {
+            for (k, v) in extractQueryParams(from: candidate) where allExtra[k] == nil {
+                allExtra[k] = v
+            }
         }
         let lowerURL = (link + " " + parsed.url).lowercased()
         if lowerURL.contains("ershou") {

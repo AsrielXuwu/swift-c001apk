@@ -930,26 +930,36 @@ public enum ComposeContextResolver: Sendable {
         var visited = Set<String>()
         while let current = stack.popLast(), visited.insert(current).inserted {
             let normalized = current.hasPrefix("#") ? String(current.dropFirst()) : current
-            let comps = URLComponents(string: normalized)
-                ?? (normalized.contains("?") && !normalized.hasPrefix("/") && !normalized.hasPrefix("http")
-                    ? URLComponents(string: "/" + normalized)
-                    : nil)
+            let prefixed = (normalized.contains("?") && !normalized.hasPrefix("/") && !normalized.hasPrefix("http"))
+                ? "/" + normalized
+                : normalized
+            let comps = URLComponents(string: prefixed)
+                ?? prefixed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URLComponents.init(string:))
+            var pairs: [(String, String)] = []
             if let items = comps?.queryItems {
-                for item in items {
-                    let val = (item.value ?? "").removingPercentEncoding ?? (item.value ?? "")
-                    if !val.isEmpty, result[item.name] == nil {
-                        result[item.name] = val
-                    }
-                    if item.name == "url", !val.isEmpty {
-                        stack.append(val)
-                    }
-                    if item.name == "extraData",
-                       let data = val.data(using: .utf8),
-                       let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                        for (k, v) in dict {
-                            if let str = v as? String, !str.isEmpty, result[k] == nil {
-                                result[k] = str
-                            }
+                pairs = items.map { ($0.name, $0.value ?? "") }
+            } else if let qIndex = normalized.firstIndex(of: "?") {
+                let queryPart = String(normalized[normalized.index(after: qIndex)...])
+                pairs = queryPart.split(separator: "&").compactMap { entry in
+                    let parts = entry.split(separator: "=", maxSplits: 1).map(String.init)
+                    guard parts.count == 2 else { return nil }
+                    return (parts[0].removingPercentEncoding ?? parts[0], parts[1])
+                }
+            }
+            for (key, rawVal) in pairs {
+                let val = rawVal.removingPercentEncoding ?? rawVal
+                if !val.isEmpty, result[key] == nil {
+                    result[key] = val
+                }
+                if key == "url", !val.isEmpty {
+                    stack.append(val)
+                }
+                if key == "extraData",
+                   let data = val.data(using: .utf8),
+                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    for (k, v) in dict {
+                        if let str = v as? String, !str.isEmpty, result[k] == nil {
+                            result[k] = str
                         }
                     }
                 }
