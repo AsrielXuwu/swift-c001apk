@@ -125,6 +125,15 @@ public final class ComposeViewModel {
     public var ershouTypeTitle = ""
     public var ershouProductID = ""
     public var ershouConfigData = ""
+    public var ershouVersionOptions: [ProductConfigVariant] = []
+    public var ershouVersionsLoadedProductID = ""
+    public var ershouSelectedVersionID = ""
+    public var ershouSelectedVersionTitle = ""
+    public var ershouTypeConfigGroups: [SecondHandConfigOptionGroup] = []
+    public var ershouTypeConfigsLoadedID = ""
+    public var ershouSelectedPurity = ""
+    public var ershouSelectedExtras: [String] = []
+    public var isLoadingErshouDetails = false
     public var ershouLinkURL = ""
     public var ershouCity = ""
     public var ershouProvince = ""
@@ -135,6 +144,7 @@ public final class ComposeViewModel {
     public var ershouLatitude = "0.0"
     public var ershouLongitude = "0.0"
     public var secondHandBrands: [SecondHandCategoryItem] = []
+    public var secondHandDigitalCategories: [SecondHandDigitalCategory] = []
     public var secondHandProducts: [SecondHandCategoryItem] = []
     public var selectedSecondHandBrandID = ""
     public var isLoadingSecondHand = false
@@ -240,6 +250,11 @@ public final class ComposeViewModel {
             }
             if kind == .product {
                 ershouProductID = id
+                ershouVersionsLoadedProductID = ""
+                ershouVersionOptions = []
+                ershouSelectedVersionID = ""
+                ershouSelectedVersionTitle = ""
+                ershouConfigData = ""
                 if ershouProductTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ershouProductTitle = title
                 }
@@ -398,19 +413,69 @@ public final class ComposeViewModel {
         versionsError = nil
         defer { isLoadingVersions = false }
         do {
-            let fetched = try await API.productVersions(productID: targetID)
-            productVersions = fetched
+            let result = try await API.productMergedVersions(productID: targetID)
+            productVersions = result.variants
             versionsLoadedProductID = targetID
+            if publishKind == .ershou {
+                ershouVersionOptions = result.variants
+                ershouVersionsLoadedProductID = targetID
+                if let detail = result.detail {
+                    if !detail.secondCategoryID.isEmpty {
+                        ershouTypeID = detail.secondCategoryID
+                    } else if !detail.categoryID.isEmpty && ershouTypeID.isEmpty {
+                        ershouTypeID = detail.categoryID
+                    }
+                }
+            }
         } catch {
             versionsError = error.localizedDescription
         }
     }
 
     public func loadSecondHandBrandsIfNeeded() async {
-        guard secondHandBrands.isEmpty, !isLoadingSecondHand else { return }
+        guard (secondHandBrands.isEmpty || secondHandDigitalCategories.isEmpty), !isLoadingSecondHand else { return }
         isLoadingSecondHand = true
         defer { isLoadingSecondHand = false }
-        secondHandBrands = (try? await API.secondHandBrands()) ?? []
+        async let brandsTask = try? API.secondHandBrands()
+        async let categoriesTask = try? API.secondHandDigitalCategories()
+        let (brands, categories) = await (brandsTask, categoriesTask)
+        if let brands, !brands.isEmpty {
+            secondHandBrands = brands
+        }
+        if let categories, !categories.isEmpty {
+            secondHandDigitalCategories = categories
+        }
+    }
+
+    public func loadErshouDetailsIfNeeded() async {
+        let cleanPID = ershouProductID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTypeID = ershouTypeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanPID.isEmpty {
+            guard ershouVersionsLoadedProductID != cleanPID else { return }
+            isLoadingErshouDetails = true
+            defer { isLoadingErshouDetails = false }
+            if let result = try? await API.productMergedVersions(productID: cleanPID) {
+                ershouVersionOptions = result.variants
+                ershouVersionsLoadedProductID = cleanPID
+                if let detail = result.detail {
+                    if !detail.secondCategoryID.isEmpty {
+                        ershouTypeID = detail.secondCategoryID
+                    } else if !detail.categoryID.isEmpty && (cleanTypeID.isEmpty || (Int(cleanTypeID) ?? 0) < 1000) {
+                        ershouTypeID = detail.categoryID
+                    }
+                }
+            }
+            if ershouVersionOptions.isEmpty && !ershouTypeID.isEmpty && ershouTypeConfigsLoadedID != ershouTypeID {
+                ershouTypeConfigGroups = (try? await API.secondHandTypeConfigs(ershouTypeID: ershouTypeID)) ?? []
+                ershouTypeConfigsLoadedID = ershouTypeID
+            }
+        } else if !cleanTypeID.isEmpty {
+            guard ershouTypeConfigsLoadedID != cleanTypeID else { return }
+            isLoadingErshouDetails = true
+            defer { isLoadingErshouDetails = false }
+            ershouTypeConfigGroups = (try? await API.secondHandTypeConfigs(ershouTypeID: cleanTypeID)) ?? []
+            ershouTypeConfigsLoadedID = cleanTypeID
+        }
     }
 
     public func selectSecondHandBrand(_ brand: SecondHandCategoryItem) async {
@@ -426,39 +491,108 @@ public final class ComposeViewModel {
         secondHandProducts = (try? await API.secondHandProducts(brandID: lookupID, listType: "recommend", page: 1)) ?? []
     }
 
-    public func resolveErshouSelection(item: SecondHandCategoryItem) async {
+    public func resolveErshouSelection(item: SecondHandCategoryItem, fallbackCategoryID: String = "") async {
+        ershouVersionOptions = []
+        ershouVersionsLoadedProductID = ""
+        ershouSelectedVersionID = ""
+        ershouSelectedVersionTitle = ""
+        ershouTypeConfigGroups = []
+        ershouTypeConfigsLoadedID = ""
+        ershouSelectedPurity = ""
+        ershouSelectedExtras = []
+        ershouConfigData = ""
+
         if item.isCategoryType {
-            let resolvedType = item.typeID.isEmpty ? item.id : item.typeID
+            let resolvedType = [item.typeID, item.categoryID, item.id, fallbackCategoryID]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? ""
             ershouTypeID = resolvedType
             ershouTypeTitle = item.title
-            if ershouProductTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ershouProductTitle = item.title
+            ershouProductID = ""
+            ershouProductTitle = item.title
+            if !resolvedType.isEmpty {
+                isLoadingErshouDetails = true
+                defer { isLoadingErshouDetails = false }
+                ershouTypeConfigGroups = (try? await API.secondHandTypeConfigs(ershouTypeID: resolvedType)) ?? []
+                ershouTypeConfigsLoadedID = resolvedType
             }
             return
         }
 
         ershouProductTitle = item.title
         let resolvedPID = item.productID.isEmpty ? item.id : item.productID
-        if !resolvedPID.isEmpty {
-            ershouProductID = resolvedPID
-        }
+        ershouProductID = resolvedPID
 
-        var resolvedType = item.typeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        var resolvedType = [item.typeID, item.categoryID, fallbackCategoryID]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
         let typeInt = Int(resolvedType) ?? 0
-        if !resolvedPID.isEmpty && (resolvedType.isEmpty || typeInt < 1000) {
-            if let detail = try? await API.productDetail(id: resolvedPID) {
-                if !detail.secondCategoryID.isEmpty {
-                    resolvedType = detail.secondCategoryID
-                } else if !detail.categoryID.isEmpty {
-                    resolvedType = detail.categoryID
+
+        if !resolvedPID.isEmpty {
+            isLoadingErshouDetails = true
+            defer { isLoadingErshouDetails = false }
+            if let result = try? await API.productMergedVersions(productID: resolvedPID) {
+                ershouVersionOptions = result.variants
+                ershouVersionsLoadedProductID = resolvedPID
+                if let detail = result.detail, (resolvedType.isEmpty || typeInt < 1000) {
+                    if !detail.secondCategoryID.isEmpty {
+                        resolvedType = detail.secondCategoryID
+                    } else if !detail.categoryID.isEmpty {
+                        resolvedType = detail.categoryID
+                    }
                 }
             }
         }
         if !resolvedType.isEmpty {
             ershouTypeID = resolvedType
         } else if ershouTypeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ershouTypeID = "100"
+            ershouTypeID = resolvedPID.isEmpty ? "100" : "1000"
         }
+
+        if ershouVersionOptions.isEmpty, !ershouTypeID.isEmpty {
+            ershouTypeConfigGroups = (try? await API.secondHandTypeConfigs(ershouTypeID: ershouTypeID)) ?? []
+            ershouTypeConfigsLoadedID = ershouTypeID
+        }
+    }
+
+    public func selectErshouVersion(_ variant: ProductConfigVariant?) {
+        guard let variant else {
+            ershouSelectedVersionID = ""
+            ershouSelectedVersionTitle = ""
+            syncErshouConfigData()
+            return
+        }
+        ershouSelectedVersionID = variant.id
+        ershouSelectedVersionTitle = variant.title
+        ershouConfigData = variant.serializedConfigDataJSON()
+    }
+
+    public func selectErshouPurity(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        ershouSelectedPurity = (ershouSelectedPurity == trimmed) ? "" : trimmed
+        syncErshouConfigData()
+    }
+
+    public func toggleErshouExtra(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let idx = ershouSelectedExtras.firstIndex(of: trimmed) {
+            ershouSelectedExtras.remove(at: idx)
+        } else {
+            ershouSelectedExtras.append(trimmed)
+        }
+        syncErshouConfigData()
+    }
+
+    private func syncErshouConfigData() {
+        if let variant = ershouVersionOptions.first(where: { $0.id == ershouSelectedVersionID }) {
+            ershouConfigData = variant.serializedConfigDataJSON()
+            return
+        }
+        ershouConfigData = SecondHandConfigOptionGroup.serializedConfigDataJSON(
+            purity: ershouSelectedPurity,
+            extras: ershouSelectedExtras
+        )
     }
 
     public func loadEditableDyhsIfNeeded() async {

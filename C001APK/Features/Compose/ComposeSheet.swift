@@ -171,7 +171,7 @@ public struct ComposeSheet: View {
                 isArticleTitleFocused = false
                 isInputFocused = true
             }
-            .onChange(of: viewModel.publishKind) { _, _ in
+            .onChange(of: viewModel.publishKind) { _, nextKind in
                 guard !isQuickReply else { return }
                 activeArticleBlockID = nil
                 if isArticleTitleFocused {
@@ -179,11 +179,17 @@ public struct ComposeSheet: View {
                 }
                 isInputFocused = true
                 editorController.focus()
+                if nextKind == .ershou {
+                    Task { await viewModel.loadErshouDetailsIfNeeded() }
+                }
             }
             .task {
                 await viewModel.loadRecommendTagsIfNeeded()
                 if viewModel.targetKind == .product && viewModel.subTabOption == .daoshoujia {
                     await viewModel.loadProductVersionsIfNeeded()
+                }
+                if viewModel.publishKind == .ershou {
+                    await viewModel.loadErshouDetailsIfNeeded()
                 }
             }
             .onChange(of: viewModel.subTabOption) { _, next in
@@ -1057,8 +1063,7 @@ public struct ComposeSheet: View {
                         accentColor: themeColor,
                         hasTopArrow: ershouPickerPlacement.hasTopArrow,
                         maxHeight: ershouPickerPlacement.maxHeight
-                    ) { item in
-                        await viewModel.resolveErshouSelection(item: item)
+                    ) {
                         showErshouPickerPopover = false
                     }
                     .presentationCompactAdaptation(.popover)
@@ -1129,11 +1134,112 @@ public struct ComposeSheet: View {
                 }
             }
 
-            TextField("交易链接（闲鱼/转转等，可选）", text: $viewModel.ershouLinkURL)
-                .keyboardType(.URL)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .composeSubInputStyle()
+            HStack(spacing: 8) {
+                TextField("交易链接（闲鱼/转转等，可选）", text: $viewModel.ershouLinkURL)
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .composeSubInputStyle()
+
+                if viewModel.isLoadingErshouDetails || !viewModel.ershouVersionOptions.isEmpty || !viewModel.ershouTypeConfigGroups.isEmpty {
+                    ershouConfigMenuButton
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var ershouConfigMenuButton: some View {
+        let activeSummary: String = {
+            if !viewModel.ershouSelectedVersionTitle.isEmpty {
+                return viewModel.ershouSelectedVersionTitle
+            }
+            var parts: [String] = []
+            if !viewModel.ershouSelectedPurity.isEmpty {
+                parts.append(viewModel.ershouSelectedPurity)
+            }
+            if !viewModel.ershouSelectedExtras.isEmpty {
+                parts.append(viewModel.ershouSelectedExtras.joined(separator: "·"))
+            }
+            if !parts.isEmpty {
+                return parts.joined(separator: " ")
+            }
+            if viewModel.isLoadingErshouDetails {
+                return "读取配置…"
+            }
+            return !viewModel.ershouVersionOptions.isEmpty ? "选择版本" : "成色/标签"
+        }()
+        let hasActiveConfig = !viewModel.ershouSelectedVersionID.isEmpty
+            || !viewModel.ershouSelectedPurity.isEmpty
+            || !viewModel.ershouSelectedExtras.isEmpty
+
+        Menu {
+            if !viewModel.ershouVersionOptions.isEmpty {
+                Button {
+                    viewModel.selectErshouVersion(nil)
+                } label: {
+                    HStack {
+                        Text("不指定版本")
+                        if viewModel.ershouSelectedVersionID.isEmpty {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+                ForEach(viewModel.ershouVersionOptions) { ver in
+                    Button {
+                        viewModel.selectErshouVersion(ver)
+                    } label: {
+                        HStack {
+                            Text(ver.priceText.isEmpty ? ver.title : "\(ver.title) (\(ver.priceText))")
+                            if viewModel.ershouSelectedVersionID == ver.id {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !viewModel.ershouTypeConfigGroups.isEmpty {
+                ForEach(viewModel.ershouTypeConfigGroups) { group in
+                    Section(group.title) {
+                        ForEach(group.options, id: \.self) { opt in
+                            let isSelected = group.isSingleSelect
+                                ? (viewModel.ershouSelectedPurity == opt)
+                                : viewModel.ershouSelectedExtras.contains(opt)
+                            Button {
+                                if group.isSingleSelect {
+                                    viewModel.selectErshouPurity(opt)
+                                } else {
+                                    viewModel.toggleErshouExtra(opt)
+                                }
+                            } label: {
+                                HStack {
+                                    Text(opt)
+                                    if isSelected {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(activeSummary)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: 132)
+            .frame(height: 38)
+            .background(
+                hasActiveConfig ? themeColor.opacity(0.16) : Color(.secondarySystemGroupedBackground).opacity(0.68),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .foregroundStyle(hasActiveConfig ? themeColor : Color.secondary)
         }
     }
 
@@ -2258,103 +2364,76 @@ private struct ComposeDyhPickerPopover: View {
     }
 }
 
+private enum ErshouPickerRoute: Hashable {
+    case digitalCategory(SecondHandDigitalCategory)
+    case digitalCategoryDetail(title: String, categoryID: String, isSecondCategory: Bool, brandID: String, customURL: String)
+    case ershouBrand(SecondHandCategoryItem)
+    case postSelectConfig(title: String)
+}
+
 private struct ComposeErshouPickerPopover: View {
     @Bindable var viewModel: ComposeViewModel
     let accentColor: Color
     var hasTopArrow: Bool = false
     var maxHeight: CGFloat = 280
-    let onPick: (SecondHandCategoryItem) async -> Void
+    let onDone: () -> Void
 
+    @State private var searchText = ""
+    @State private var searchResults: [SecondHandCategoryItem] = []
+    @State private var isSearching = false
+    @State private var searchTask: Task<Void, Never>?
+
+    @State private var routeStack: [ErshouPickerRoute] = []
+    @State private var detailBrands: [SecondHandCategoryItem] = []
+    @State private var detailProducts: [SecondHandCategoryItem] = []
+    @State private var detailPage = 1
+    @State private var hasMoreDetailProducts = false
+    @State private var isLoadingRoute = false
     @State private var isResolvingPick = false
+
+    private var currentRoute: ErshouPickerRoute? {
+        routeStack.last
+    }
+
+    private var cleanSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var ershouTypeGroupItems: [SecondHandCategoryItem] {
+        viewModel.secondHandBrands.first(where: { $0.isCategoryType && !$0.children.isEmpty })?.children ?? []
+    }
+
+    private var regularBrandItems: [SecondHandCategoryItem] {
+        viewModel.secondHandBrands.filter { !$0.isCategoryType }
+    }
 
     var body: some View {
         VStack(spacing: 8) {
-            Text("选择闲置分类/机型")
-                .font(.subheadline.weight(.semibold))
-                .padding(.top, hasTopArrow ? 18 : 12)
+            if case .postSelectConfig = currentRoute {
+                postSelectConfigHeader
+            } else {
+                ComposePopoverSearchField(
+                    prompt: "搜索型号/数码产品",
+                    text: $searchText,
+                    accentColor: accentColor,
+                    topPadding: hasTopArrow ? 18 : 12
+                ) {
+                    searchTask?.cancel()
+                    searchResults = []
+                    isSearching = false
+                }
+            }
 
             ScrollView {
                 LazyVStack(spacing: 6) {
-                    if viewModel.isLoadingSecondHand || isResolvingPick {
+                    if isResolvingPick {
                         ProgressView().padding(.vertical, 24)
-                    } else if !viewModel.selectedSecondHandBrandID.isEmpty {
-                        Button("← 返回品牌分类") {
-                            viewModel.secondHandProducts = []
-                            viewModel.selectedSecondHandBrandID = ""
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(accentColor)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 4)
-
-                        if viewModel.secondHandProducts.isEmpty {
-                            Text("该分类下暂无可选机型")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 24)
-                        } else {
-                            ForEach(viewModel.secondHandProducts) { item in
-                                let isPicked = item.isCategoryType
-                                    ? (!viewModel.ershouTypeID.isEmpty && viewModel.ershouTypeID == (item.typeID.isEmpty ? item.id : item.typeID))
-                                    : (!viewModel.ershouProductID.isEmpty && viewModel.ershouProductID == (item.productID.isEmpty ? item.id : item.productID))
-                                Button {
-                                    Task {
-                                        guard !isResolvingPick else { return }
-                                        isResolvingPick = true
-                                        await onPick(item)
-                                        isResolvingPick = false
-                                    }
-                                } label: {
-                                    HStack {
-                                        Text(item.title)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(isPicked ? accentColor : Color.primary)
-                                        Spacer()
-                                        if isPicked {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(accentColor)
-                                        }
-                                    }
-                                    .padding(10)
-                                    .background(
-                                        isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
-                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    } else if viewModel.secondHandBrands.isEmpty {
-                        Text("暂无闲置品牌分类")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
+                    } else if !cleanSearch.isEmpty {
+                        searchResultsContent
+                    } else if let route = currentRoute {
+                        routeContent(route)
                     } else {
-                        ForEach(viewModel.secondHandBrands) { brand in
-                            let isPicked = viewModel.selectedSecondHandBrandID == brand.id
-                            Button {
-                                Task { await viewModel.selectSecondHandBrand(brand) }
-                            } label: {
-                                HStack {
-                                    Text(brand.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(isPicked ? accentColor : Color.primary)
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption)
-                                        .foregroundStyle(isPicked ? accentColor : Color.secondary)
-                                }
-                                .padding(10)
-                                .background(
-                                    isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
+                        rootCatalogContent
                     }
                 }
                 .padding(.horizontal, 12)
@@ -2364,6 +2443,487 @@ private struct ComposeErshouPickerPopover: View {
         }
         .frame(width: 300, height: maxHeight, alignment: .top)
         .tint(accentColor)
+        .onChange(of: searchText) { _, next in
+            triggerProductSearch(next)
+        }
+        .onDisappear {
+            searchTask?.cancel()
+            routeStack = []
+            searchText = ""
+        }
+    }
+
+    private var postSelectConfigHeader: some View {
+        HStack {
+            Text("已选：\(viewModel.ershouProductTitle)")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Spacer()
+            Button("完成") {
+                onDone()
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(accentColor)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, hasTopArrow ? 18 : 12)
+    }
+
+    @ViewBuilder
+    private var searchResultsContent: some View {
+        if isSearching {
+            ProgressView().padding(.vertical, 24)
+        } else if searchResults.isEmpty {
+            Text("未找到匹配的数码产品")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+        } else {
+            ForEach(searchResults) { item in
+                selectableItemRow(item, fallbackCategoryID: item.categoryID)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var rootCatalogContent: some View {
+        if viewModel.isLoadingSecondHand && viewModel.secondHandBrands.isEmpty && viewModel.secondHandDigitalCategories.isEmpty {
+            ProgressView().padding(.vertical, 24)
+        } else if viewModel.secondHandBrands.isEmpty && viewModel.secondHandDigitalCategories.isEmpty {
+            Text("暂无闲置品牌分类")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+        } else {
+            if !ershouTypeGroupItems.isEmpty {
+                sectionHeader("商品类型")
+                ForEach(ershouTypeGroupItems) { item in
+                    selectableItemRow(item, fallbackCategoryID: item.typeID.isEmpty ? item.id : item.typeID)
+                }
+            }
+
+            if !viewModel.secondHandDigitalCategories.isEmpty {
+                sectionHeader("数码分类库（全部分类）")
+                ForEach(viewModel.secondHandDigitalCategories) { cat in
+                    Button {
+                        pushRoute(.digitalCategory(cat))
+                    } label: {
+                        navigationRowLabel(
+                            title: cat.title,
+                            subtitle: cat.subCategories.isEmpty ? "" : "\(cat.subCategories.count) 个子分类",
+                            isHighlighted: false
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !regularBrandItems.isEmpty {
+                sectionHeader("热门闲置品牌")
+                ForEach(regularBrandItems) { brand in
+                    let isPicked = viewModel.selectedSecondHandBrandID == brand.id
+                    Button {
+                        pushRoute(.ershouBrand(brand))
+                    } label: {
+                        navigationRowLabel(title: brand.title, subtitle: "", isHighlighted: isPicked)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func routeContent(_ route: ErshouPickerRoute) -> some View {
+        switch route {
+        case .digitalCategory(let cat):
+            backRowButton(title: "← 返回分类总览")
+            if !cat.subCategories.isEmpty {
+                sectionHeader("子分类")
+                ForEach(cat.subCategories) { sub in
+                    Button {
+                        pushRoute(.digitalCategoryDetail(
+                            title: sub.title,
+                            categoryID: sub.categoryID,
+                            isSecondCategory: sub.isSecondCategory,
+                            brandID: "",
+                            customURL: sub.url
+                        ))
+                    } label: {
+                        navigationRowLabel(title: sub.title, subtitle: "", isHighlighted: false)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            categoryDetailBody(fallbackCategoryID: cat.categoryID)
+
+        case .digitalCategoryDetail(_, let categoryID, _, _, _):
+            backRowButton(title: "← 返回上一级")
+            categoryDetailBody(fallbackCategoryID: categoryID)
+
+        case .ershouBrand(let brand):
+            backRowButton(title: "← 返回上一级")
+            if isLoadingRoute && detailProducts.isEmpty {
+                ProgressView().padding(.vertical, 24)
+            } else if detailProducts.isEmpty {
+                Text("该品牌下暂无可选机型")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            } else {
+                ForEach(detailProducts) { item in
+                    selectableItemRow(item, fallbackCategoryID: brand.typeID)
+                }
+                if hasMoreDetailProducts {
+                    loadMoreButton
+                }
+            }
+
+        case .postSelectConfig:
+            if !viewModel.ershouVersionOptions.isEmpty {
+                sectionHeader("选择版本配置（可选）")
+                ForEach(viewModel.ershouVersionOptions) { ver in
+                    let isSelected = viewModel.ershouSelectedVersionID == ver.id
+                    Button {
+                        viewModel.selectErshouVersion(ver)
+                        onDone()
+                    } label: {
+                        HStack {
+                            Text(ver.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(isSelected ? accentColor : Color.primary)
+                            Spacer()
+                            if !ver.priceText.isEmpty {
+                                Text(ver.priceText)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(accentColor)
+                            }
+                        }
+                        .padding(10)
+                        .background(
+                            isSelected ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !viewModel.ershouTypeConfigGroups.isEmpty {
+                ForEach(viewModel.ershouTypeConfigGroups) { group in
+                    sectionHeader(group.isSingleSelect ? "\(group.title)（单选）" : "\(group.title)（多选）")
+                    ForEach(group.options, id: \.self) { opt in
+                        let isSelected = group.isSingleSelect
+                            ? (viewModel.ershouSelectedPurity == opt)
+                            : viewModel.ershouSelectedExtras.contains(opt)
+                        Button {
+                            if group.isSingleSelect {
+                                viewModel.selectErshouPurity(opt)
+                            } else {
+                                viewModel.toggleErshouExtra(opt)
+                            }
+                        } label: {
+                            HStack {
+                                Text(opt)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(isSelected ? accentColor : Color.primary)
+                                Spacer()
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(accentColor)
+                                }
+                            }
+                            .padding(10)
+                            .background(
+                                isSelected ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Button {
+                onDone()
+            } label: {
+                Text("确认并收起")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(accentColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func categoryDetailBody(fallbackCategoryID: String) -> some View {
+        if isLoadingRoute && detailBrands.isEmpty && detailProducts.isEmpty {
+            ProgressView().padding(.vertical, 24)
+        } else {
+            if !detailBrands.isEmpty {
+                sectionHeader("品牌筛选")
+                ForEach(detailBrands) { brand in
+                    Button {
+                        pushRoute(.digitalCategoryDetail(
+                            title: brand.title,
+                            categoryID: brand.categoryID.isEmpty ? fallbackCategoryID : brand.categoryID,
+                            isSecondCategory: false,
+                            brandID: brand.id,
+                            customURL: brand.url
+                        ))
+                    } label: {
+                        navigationRowLabel(title: brand.title, subtitle: "", isHighlighted: false)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !detailProducts.isEmpty {
+                sectionHeader("型号列表")
+                ForEach(detailProducts) { item in
+                    selectableItemRow(item, fallbackCategoryID: fallbackCategoryID)
+                }
+                if hasMoreDetailProducts {
+                    loadMoreButton
+                }
+            } else if !isLoadingRoute && detailBrands.isEmpty {
+                Text("该分类下暂无可选机型")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+            }
+        }
+    }
+
+    private var loadMoreButton: some View {
+        Button {
+            loadNextRoutePage()
+        } label: {
+            HStack(spacing: 6) {
+                if isLoadingRoute {
+                    ProgressView().controlSize(.small)
+                }
+                Text(isLoadingRoute ? "加载中…" : "加载更多机型")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(accentColor)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isLoadingRoute)
+    }
+
+    private func backRowButton(title: String) -> some View {
+        Button(title) {
+            popRoute()
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(accentColor)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 4)
+    }
+
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+            .padding(.bottom, 2)
+    }
+
+    private func navigationRowLabel(title: String, subtitle: String, isHighlighted: Bool) -> some View {
+        HStack {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isHighlighted ? accentColor : Color.primary)
+            Spacer()
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(isHighlighted ? accentColor : Color.secondary)
+        }
+        .padding(10)
+        .background(
+            isHighlighted ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+    }
+
+    private func selectableItemRow(_ item: SecondHandCategoryItem, fallbackCategoryID: String) -> some View {
+        let isPicked = item.isCategoryType
+            ? (viewModel.ershouProductID.isEmpty && !viewModel.ershouTypeID.isEmpty && viewModel.ershouTypeID == (item.typeID.isEmpty ? item.id : item.typeID))
+            : (!viewModel.ershouProductID.isEmpty && viewModel.ershouProductID == (item.productID.isEmpty ? item.id : item.productID))
+
+        return Button {
+            Task {
+                guard !isResolvingPick else { return }
+                isResolvingPick = true
+                await viewModel.resolveErshouSelection(item: item, fallbackCategoryID: fallbackCategoryID)
+                isResolvingPick = false
+                if !viewModel.ershouVersionOptions.isEmpty || !viewModel.ershouTypeConfigGroups.isEmpty {
+                    searchText = ""
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        routeStack.append(.postSelectConfig(title: viewModel.ershouProductTitle))
+                    }
+                } else {
+                    onDone()
+                }
+            }
+        } label: {
+            HStack {
+                Text(item.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(isPicked ? accentColor : Color.primary)
+                Spacer()
+                if isPicked {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(accentColor)
+                }
+            }
+            .padding(10)
+            .background(
+                isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func pushRoute(_ route: ErshouPickerRoute) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            routeStack.append(route)
+        }
+        loadRouteData(route, page: 1)
+    }
+
+    private func popRoute() {
+        guard !routeStack.isEmpty else { return }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            _ = routeStack.popLast()
+        }
+        if let top = routeStack.last {
+            loadRouteData(top, page: 1)
+        } else {
+            detailBrands = []
+            detailProducts = []
+            hasMoreDetailProducts = false
+        }
+    }
+
+    private func loadRouteData(_ route: ErshouPickerRoute, page: Int) {
+        if case .postSelectConfig = route { return }
+        if page == 1 {
+            detailBrands = []
+            detailProducts = []
+            detailPage = 1
+            hasMoreDetailProducts = false
+        }
+        isLoadingRoute = true
+        Task {
+            defer { isLoadingRoute = false }
+            switch route {
+            case .digitalCategory(let cat):
+                let res = try? await API.secondHandCategoryDetail(
+                    categoryID: cat.categoryID,
+                    isSecondCategory: cat.isSecondCategory,
+                    customURL: cat.url,
+                    page: page
+                )
+                guard routeStack.last == route else { return }
+                if page == 1 {
+                    detailBrands = res?.brands ?? []
+                    detailProducts = res?.products ?? []
+                } else {
+                    detailProducts.append(contentsOf: res?.products ?? [])
+                }
+                detailPage = page
+                hasMoreDetailProducts = !(res?.products.isEmpty ?? true)
+
+            case .digitalCategoryDetail(_, let categoryID, let isSecondCategory, let brandID, let customURL):
+                let res = try? await API.secondHandCategoryDetail(
+                    categoryID: categoryID,
+                    isSecondCategory: isSecondCategory,
+                    brandID: brandID,
+                    customURL: customURL,
+                    page: page
+                )
+                guard routeStack.last == route else { return }
+                if page == 1 {
+                    detailBrands = res?.brands ?? []
+                    detailProducts = res?.products ?? []
+                } else {
+                    detailProducts.append(contentsOf: res?.products ?? [])
+                }
+                detailPage = page
+                hasMoreDetailProducts = !(res?.products.isEmpty ?? true)
+
+            case .ershouBrand(let brand):
+                let lookupID = brand.productID.isEmpty ? brand.id : brand.productID
+                let items: [SecondHandCategoryItem]
+                if !brand.children.isEmpty && page == 1 {
+                    items = brand.children
+                } else {
+                    items = (try? await API.secondHandProducts(brandID: lookupID, listType: "recommend", page: page)) ?? []
+                }
+                guard routeStack.last == route else { return }
+                if page == 1 {
+                    detailProducts = items
+                } else {
+                    detailProducts.append(contentsOf: items)
+                }
+                detailPage = page
+                hasMoreDetailProducts = brand.children.isEmpty && !items.isEmpty
+
+            case .postSelectConfig:
+                break
+            }
+        }
+    }
+
+    private func loadNextRoutePage() {
+        guard let route = currentRoute, !isLoadingRoute else { return }
+        loadRouteData(route, page: detailPage + 1)
+    }
+
+    private func triggerProductSearch(_ query: String) {
+        searchTask?.cancel()
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            searchResults = []
+            isSearching = false
+            return
+        }
+        isSearching = true
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled else { return }
+            let raw = (try? await API.search(keyword: clean, type: "product", page: 1)) ?? []
+            guard !Task.isCancelled else { return }
+            searchResults = API.parseSecondHandProducts(from: raw)
+            isSearching = false
+        }
     }
 }
 

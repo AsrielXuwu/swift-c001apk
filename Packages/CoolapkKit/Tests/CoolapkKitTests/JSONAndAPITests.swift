@@ -392,11 +392,137 @@ final class JSONAndAPITests: XCTestCase {
                 price: "3999",
                 ershouTypeID: "1000",
                 ershouProductID: "5754",
+                productConfigData: "{\"configTitle\":\"16GB+512GB\",\"ram\":\"16GB\",\"rom\":\"512GB\"}",
                 city: "北京"
             )
         ))
+        XCTAssertEqual(ershouForm["ershouTypeId"], "1000")
         XCTAssertEqual(ershouForm["ershou_type_id"], "1000")
+        XCTAssertEqual(ershouForm["ershou_type"], "1000")
+        XCTAssertEqual(ershouForm["ershouProductId"], "5754")
         XCTAssertEqual(ershouForm["ershou_product_id"], "5754")
+        XCTAssertEqual(ershouForm["targetType"], "product_phone")
+        XCTAssertEqual(ershouForm["targetId"], "5754")
+        XCTAssertEqual(ershouForm["productId"], "5754")
+        XCTAssertEqual(ershouForm["product_config_data"], "{\"configTitle\":\"16GB+512GB\",\"ram\":\"16GB\",\"rom\":\"512GB\"}")
         XCTAssertEqual(ershouForm["deal_type"], "0")
+
+        // Preserves topic target when posting generic category second-hand item inside a topic
+        let topicErshouForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .ershou,
+            message: "出相机",
+            targetType: "topic",
+            targetID: "9988",
+            secondHand: FeedSecondHandDraft(
+                productTitle: "索尼A7M4",
+                price: "12000",
+                ershouTypeID: "105",
+                productConfigData: SecondHandConfigOptionGroup.serializedConfigDataJSON(purity: "9新", extras: ["包邮", "箱说全"]),
+                city: "杭州"
+            )
+        ))
+        XCTAssertEqual(topicErshouForm["ershouTypeId"], "105")
+        XCTAssertEqual(topicErshouForm["ershou_type"], "105")
+        XCTAssertEqual(topicErshouForm["targetType"], "topic")
+        XCTAssertEqual(topicErshouForm["targetId"], "9988")
+        XCTAssertNil(topicErshouForm["productId"])
+        XCTAssertEqual(topicErshouForm["product_config_data"], "{\"extra\":\"包邮,箱说全\",\"purity\":\"成色：9新\"}")
+    }
+
+    func testSecondHandDigitalCatalogVersionAndConfigParsing() throws {
+        // 1. ProductConfigVariant serialization
+        let cfgJSON = try JSON(data: Data("""
+        {
+          "id": 3974,
+          "title": "24GB+1TB",
+          "price": 3599,
+          "ram": "24",
+          "rom": "1TB"
+        }
+        """.utf8))
+        let variant = ProductConfigVariant(json: cfgJSON, index: 0)
+        XCTAssertEqual(variant.ram, "24GB")
+        XCTAssertEqual(variant.rom, "1TB")
+        XCTAssertEqual(variant.serializedConfigDataJSON(), "{\"configTitle\":\"24GB+1TB\",\"ram\":\"24GB\",\"rom\":\"1TB\"}")
+
+        // 2. /v6/product/categoryList parsing
+        let catListJSON = try JSON(data: Data("""
+        {
+          "data": [
+            {
+              "id": 1000,
+              "title": "手机",
+              "url": "/product/categoryDetailList?type=category&id=1000&showMode=0"
+            },
+            {
+              "id": 1008,
+              "title": "摄影",
+              "url": "/product/categoryDetailList?type=category&id=1008",
+              "secondCategoryRows": [
+                {
+                  "id": 1037,
+                  "title": "相机",
+                  "url": "/product/categoryDetailList?type=second_category&id=1037"
+                }
+              ]
+            }
+          ]
+        }
+        """.utf8))
+        let cats = API.parseSecondHandDigitalCategories(from: catListJSON.data.array)
+        XCTAssertEqual(cats.count, 2)
+        XCTAssertEqual(cats[0].categoryID, "1000")
+        XCTAssertFalse(cats[0].isSecondCategory)
+        XCTAssertEqual(cats[1].subCategories.count, 1)
+        XCTAssertEqual(cats[1].subCategories[0].categoryID, "1037")
+        XCTAssertTrue(cats[1].subCategories[0].isSecondCategory)
+
+        // 3. /product/categoryDetailList brand + product parsing
+        let detailJSON = try JSON(data: Data("""
+        {
+          "data": [
+            {
+              "entityType": "card",
+              "entityTemplate": "iconGridHorizonCard",
+              "entities": [
+                {
+                  "id": 1016,
+                  "title": "小米",
+                  "url": "/product/seriesList?showTab=1&type=brand&id=1016&category_id=1000&showMode=0"
+                }
+              ]
+            },
+            {
+              "entityType": "product",
+              "id": 3254,
+              "title": "Redmi K60 至尊版"
+            }
+          ]
+        }
+        """.utf8))
+        let parsedDetail = API.parseSecondHandCategoryDetail(from: detailJSON.data.array, categoryID: "1000")
+        XCTAssertEqual(parsedDetail.brands.count, 1)
+        XCTAssertEqual(parsedDetail.brands[0].id, "1016")
+        XCTAssertEqual(parsedDetail.brands[0].categoryID, "1000")
+        XCTAssertEqual(parsedDetail.products.count, 1)
+        XCTAssertEqual(parsedDetail.products[0].productID, "3254")
+        XCTAssertEqual(parsedDetail.products[0].typeID, "1000")
+
+        // 4. /v6/erShou/config parsing
+        let cfgOptionsJSON = try JSON(data: Data("""
+        {
+          "data": [
+            { "key": "purity", "title": "成色", "checkBox": 1, "data": ["全新未拆封", "95新", "9新"] },
+            { "key": "extra", "title": "选填项", "checkBox": 0, "data": ["包邮", "有发票", "无拆修"] }
+          ]
+        }
+        """.utf8))
+        let groups = API.parseSecondHandTypeConfigs(from: cfgOptionsJSON.data.array)
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0].key, "purity")
+        XCTAssertTrue(groups[0].isSingleSelect)
+        XCTAssertEqual(groups[0].options, ["全新未拆封", "95新", "9新"])
+        XCTAssertEqual(groups[1].key, "extra")
+        XCTAssertFalse(groups[1].isSingleSelect)
     }
 }
