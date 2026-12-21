@@ -338,8 +338,13 @@ public struct AppItem: Identifiable, Hashable, Sendable {
     public var allowRating: Bool
 
     public init(json: JSON) {
-        id = [json.id.identifier, json.entityId.identifier, json.aid.identifier]
-            .first { !$0.isEmpty && $0 != "0" } ?? ""
+        id = [
+            json.targetId.identifier,
+            json.target_id.identifier,
+            json.id.identifier,
+            json.entityId.identifier,
+            json.aid.identifier
+        ].first { !$0.isEmpty && $0 != "0" } ?? ""
         title = json.title.string.isEmpty ? json.shorttitle.string : json.title.string
         subtitle = json.shorttitle.string.isEmpty ? json.subtitle.string : json.shorttitle.string
         logo = coolapkNormalizedURL(json.logo.string)
@@ -700,7 +705,13 @@ public struct ProductItem: Identifiable, Hashable, Sendable {
     public var allowRate: Bool
 
     public init(json: JSON) {
-        id = json.id.exists ? json.id.identifier : json.entityId.identifier
+        id = [
+            json.targetId.identifier,
+            json.target_id.identifier,
+            json.id.identifier,
+            json.entityId.identifier,
+            json.product_id.identifier
+        ].first { !$0.isEmpty && $0 != "0" } ?? ""
         title = json.title.string
         subtitle = json.sub_title.string.isEmpty ? json.description.string : json.sub_title.string
         logo = coolapkNormalizedURL(json.logo.string.isEmpty ? json.pic.string : json.logo.string)
@@ -1604,17 +1615,54 @@ public struct SecondHandCategoryItem: Identifiable, Hashable, Sendable {
     public var url: String
     public var typeID: String
     public var productID: String
+    public var isCategoryType: Bool
+    public var children: [SecondHandCategoryItem]
+
+    public init(
+        id: String,
+        title: String,
+        logo: String = "",
+        url: String = "",
+        typeID: String = "",
+        productID: String = "",
+        isCategoryType: Bool = false,
+        children: [SecondHandCategoryItem] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.logo = logo
+        self.url = url
+        self.typeID = typeID
+        self.productID = productID
+        self.isCategoryType = isCategoryType
+        self.children = children
+    }
 
     public init(json: JSON) {
-        let rawID = [json.id.identifier, json.entityId.identifier, json.product_id.identifier, json.ershou_product_id.identifier]
-            .first { !$0.isEmpty && $0 != "0" } ?? ""
+        let eType = json.entityType.string.lowercased()
+        let categoryFlag = eType == "mainershoutype" || json.type.string.lowercased() == "ershoutype"
+        let rawID = [
+            json.id.identifier,
+            json.entityId.identifier,
+            json.product_id.identifier,
+            json.ershou_product_id.identifier
+        ].first { !$0.isEmpty && $0 != "0" } ?? ""
         title = json.title.string.isEmpty ? json.name.string : json.title.string
         logo = coolapkNormalizedURL(json.logo.string.isEmpty ? json.pic.string : json.logo.string)
         url = json.url.string
-        typeID = [json.ershou_type_id.identifier, json.type_id.identifier, json.type.identifier]
-            .first { !$0.isEmpty && $0 != "0" } ?? ""
-        productID = [json.ershou_product_id.identifier, json.product_id.identifier, rawID]
-            .first { !$0.isEmpty && $0 != "0" } ?? ""
+        let resolvedTypeID = [
+            json.ershouTypeId.identifier,
+            json.ershou_type_id.identifier,
+            json.type_id.identifier,
+            json.type.identifier
+        ].first { !$0.isEmpty && $0 != "0" } ?? ""
+        typeID = categoryFlag && !rawID.isEmpty ? rawID : resolvedTypeID
+        productID = categoryFlag
+            ? ""
+            : ([json.ershou_product_id.identifier, json.product_id.identifier, rawID]
+                .first { !$0.isEmpty && $0 != "0" } ?? "")
+        isCategoryType = categoryFlag
+        children = []
         id = rawID.isEmpty ? "es-\(title)-\(url)" : rawID
     }
 }

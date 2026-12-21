@@ -75,9 +75,10 @@ public struct ComposeSheet: View {
     @State private var isInputFocused = false
     @FocusState private var isArticleTitleFocused: Bool
     @State private var activeArticleBlockID: UUID?
-    @State private var isExpandedFullScreen = false
-    @State private var measuredScrollContentHeight: CGFloat = 140
+    @State private var measuredScrollContentHeight: CGFloat = 104
     @State private var editorController = RichEmojiTextEditorController()
+
+    private let fixedFeedContentHeight: CGFloat = 148
 
     private var themeColor: Color {
         appState.settings.accentColor
@@ -246,51 +247,50 @@ public struct ComposeSheet: View {
 
     private var composeRootContainer: some View {
         let baseBottomPadding: CGFloat = currentBottomSafeAreaInset() > 0 ? 8 : 10
-        let topSafePad: CGFloat = isExpandedFullScreen ? max(8, currentTopSafeAreaInset() + 6) : 0
         return composeMainGlassCard
-            .padding(.top, topSafePad)
             .padding(.bottom, keyboardOverlapHeight + baseBottomPadding)
-            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: isExpandedFullScreen)
     }
 
     private var composeMainGlassCard: some View {
-        let compactHeight = min(max(measuredScrollContentHeight, 104), maxCompactContentHeight)
+        let replyHeight = min(max(measuredScrollContentHeight, 104), 192)
         return VStack(spacing: 10) {
             cardHeader
             if !isQuickReply {
                 composeContextHeaderRow
             }
-            ScrollView {
-                composeScrollableFields
-                    .onGeometryChange(for: CGFloat.self) { geo in
-                        geo.size.height
-                    } action: { _, newHeight in
-                        if newHeight > 1, abs(measuredScrollContentHeight - newHeight) > 0.5 {
-                            measuredScrollContentHeight = newHeight
-                        }
+            Group {
+                if isQuickReply {
+                    ScrollView {
+                        composeScrollableFields
+                            .onGeometryChange(for: CGFloat.self) { geo in
+                                geo.size.height
+                            } action: { _, newHeight in
+                                if newHeight > 1, abs(measuredScrollContentHeight - newHeight) > 0.5 {
+                                    measuredScrollContentHeight = newHeight
+                                }
+                            }
                     }
+                    .scrollDismissesKeyboard(.interactively)
+                    .scrollEdgeEffectHidden(true)
+                    .frame(height: replyHeight)
+                } else {
+                    ScrollView {
+                        composeScrollableFields
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .scrollEdgeEffectHidden(true)
+                    .frame(height: fixedFeedContentHeight)
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .frame(height: isExpandedFullScreen ? nil : compactHeight)
-            .frame(maxWidth: .infinity, maxHeight: isExpandedFullScreen ? .infinity : maxCompactContentHeight, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
             if !isQuickReply {
                 recommendedTopicBar
             }
             toolbarStrip
         }
         .padding(14)
-        .frame(maxHeight: isExpandedFullScreen ? .infinity : nil, alignment: .top)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
-    }
-
-    private var maxCompactContentHeight: CGFloat {
-        let hasExtraForm = !isQuickReply && (
-            viewModel.publishKind != .feed
-                || viewModel.subTabOption != .none
-                || !viewModel.pickedImages.isEmpty
-        )
-        return hasExtraForm ? 360 : 280
     }
 
     private func handleSelectedPhotoItems(_ items: [PhotosPickerItem]) {
@@ -375,24 +375,6 @@ public struct ComposeSheet: View {
             .contentShape(Circle())
             .disabled(viewModel.isSubmitting)
 
-            if !isQuickReply {
-                Button {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                        isExpandedFullScreen.toggle()
-                    }
-                } label: {
-                    Image(systemName: isExpandedFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(width: 38, height: 38)
-                        .contentShape(Circle())
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .foregroundStyle(isExpandedFullScreen ? themeColor : Color.primary)
-                }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .accessibilityLabel(isExpandedFullScreen ? "收起全屏编辑" : "全屏编辑")
-            }
-
             Spacer(minLength: 4)
 
             Text(titleText)
@@ -453,6 +435,29 @@ public struct ComposeSheet: View {
                             .foregroundStyle(viewModel.targetKind == nil ? Color.secondary : themeColor)
                         }
                         .buttonStyle(.plain)
+                        .popover(isPresented: $showTargetPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                            ComposeTargetPickerPopover(
+                                currentKind: viewModel.targetKind,
+                                currentTargetID: viewModel.targetID,
+                                accentColor: themeColor,
+                                onSelect: { kind, id, title, logo, subTabs, allowRate in
+                                    viewModel.applyTargetSelection(
+                                        kind: kind,
+                                        id: id,
+                                        title: title,
+                                        logo: logo,
+                                        allowRating: allowRate,
+                                        subTabs: subTabs
+                                    )
+                                    showTargetPickerPopover = false
+                                },
+                                onClear: {
+                                    viewModel.clearTargetSelection()
+                                    showTargetPickerPopover = false
+                                }
+                            )
+                            .presentationCompactAdaptation(.popover)
+                        }
 
                         if viewModel.targetKind != nil {
                             Button {
@@ -542,29 +547,6 @@ public struct ComposeSheet: View {
             }
         }
         .scrollEdgeEffectHidden(true)
-        .popover(isPresented: $showTargetPickerPopover, attachmentAnchor: .point(.center), arrowEdge: .bottom) {
-            ComposeTargetPickerPopover(
-                currentKind: viewModel.targetKind,
-                currentTargetID: viewModel.targetID,
-                accentColor: themeColor,
-                onSelect: { kind, id, title, logo, subTabs, allowRate in
-                    viewModel.applyTargetSelection(
-                        kind: kind,
-                        id: id,
-                        title: title,
-                        logo: logo,
-                        allowRating: allowRate,
-                        subTabs: subTabs
-                    )
-                    showTargetPickerPopover = false
-                },
-                onClear: {
-                    viewModel.clearTargetSelection()
-                    showTargetPickerPopover = false
-                }
-            )
-            .presentationCompactAdaptation(.popover)
-        }
     }
 
     private var targetIconName: String {
@@ -646,10 +628,14 @@ public struct ComposeSheet: View {
     }
 
     private var mainTextEditorCard: some View {
-        let hasSubTabRow = !isQuickReply && viewModel.publishKind == .feed && viewModel.targetKind == .product && viewModel.subTabOption != .none
-        let minHeight: CGFloat = isExpandedFullScreen ? 180 : (isQuickReply ? 104 : (hasSubTabRow ? 84 : 124))
-        let minLines = isExpandedFullScreen ? 8 : (isQuickReply ? 4 : (hasSubTabRow ? 3 : 5))
-        let maxLines = isExpandedFullScreen ? 18 : (isQuickReply ? 7 : (hasSubTabRow ? 6 : 10))
+        let hasCompactHeader = !isQuickReply && (
+            viewModel.publishKind == .rating
+                || viewModel.publishKind == .ershou
+                || (viewModel.publishKind == .feed && viewModel.targetKind == .product && viewModel.subTabOption != .none)
+        )
+        let minHeight: CGFloat = isQuickReply ? 104 : (hasCompactHeader ? 92 : 136)
+        let minLines = isQuickReply ? 4 : (hasCompactHeader ? 3 : 5)
+        let maxLines = isQuickReply ? 7 : 18
 
         return RichEmojiTextEditor(
             placeholderText,
@@ -818,8 +804,8 @@ public struct ComposeSheet: View {
                             isFocused: blockFocus,
                             controller: blockController,
                             textStyle: .body,
-                            minLines: isExpandedFullScreen ? 4 : 3,
-                            maxLines: isExpandedFullScreen ? 16 : 8
+                            minLines: 3,
+                            maxLines: 10
                         )
                         .padding(12)
                         .background(
@@ -949,11 +935,19 @@ public struct ComposeSheet: View {
                         .foregroundStyle(themeColor)
                 }
                 .buttonStyle(.plain)
-                .popover(isPresented: $showErshouPickerPopover, attachmentAnchor: .point(.center), arrowEdge: .bottom) {
+                .popover(isPresented: $showErshouPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                     ComposeErshouPickerPopover(viewModel: viewModel, accentColor: themeColor) { item in
-                        viewModel.ershouProductTitle = item.title
-                        if !item.typeID.isEmpty { viewModel.ershouTypeID = item.typeID }
-                        if !item.productID.isEmpty { viewModel.ershouProductID = item.productID }
+                        if item.isCategoryType {
+                            viewModel.ershouTypeID = item.typeID.isEmpty ? item.id : item.typeID
+                            if viewModel.ershouProductTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                viewModel.ershouProductTitle = item.title
+                            }
+                        } else {
+                            viewModel.ershouProductTitle = item.title
+                            if !item.typeID.isEmpty { viewModel.ershouTypeID = item.typeID }
+                            let resolvedPID = item.productID.isEmpty ? item.id : item.productID
+                            if !resolvedPID.isEmpty { viewModel.ershouProductID = resolvedPID }
+                        }
                         showErshouPickerPopover = false
                     }
                     .presentationCompactAdaptation(.popover)
@@ -1132,26 +1126,64 @@ public struct ComposeSheet: View {
 
     @ViewBuilder
     private var recommendedTopicBar: some View {
-        let topics = viewModel.recommendedTopicSuggestions()
+        let activeBlockComposing = viewModel.publishKind == .article
+            && viewModel.articleBlocks.first(where: { $0.id == activeArticleBlockID && !$0.isImage })?.controller.isComposing == true
+        let topics = viewModel.recommendedTopicSuggestions(isComposing: editorController.isComposing || activeBlockComposing)
         if !topics.isEmpty {
+            let tint = themeColor
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(topics, id: \.self) { tag in
-                        Button {
-                            insertIntoActiveEditor(" #\(tag)# ")
-                        } label: {
-                            Text("#\(tag)#")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color(.tertiarySystemFill), in: Capsule())
-                                .foregroundStyle(.secondary)
+                GlassEffectContainer(spacing: 6) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(topics.enumerated()), id: \.element) { idx, tag in
+                            let isFirst = idx == 0
+                            Button {
+                                insertIntoActiveEditor(" #\(tag)# ")
+                            } label: {
+                                Text("#\(tag)#")
+                                    .font(.caption.weight(isFirst ? .semibold : .medium))
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 28)
+                                    .contentShape(Capsule())
+                                    .glassEffect(.regular.interactive(), in: .capsule)
+                                    .foregroundStyle(isFirst ? tint : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 2)
                 }
             }
             .scrollEdgeEffectHidden(true)
+            .frame(height: 30)
+        }
+    }
+
+    private var isAnyKeyboardEditorFocused: Bool {
+        keyboardOverlapHeight > 1 || isInputFocused || isArticleTitleFocused
+    }
+
+    private func toggleKeyboardFocus() {
+        dismissAuxiliaryPopovers()
+        if isAnyKeyboardEditorFocused {
+            isInputFocused = false
+            isArticleTitleFocused = false
+            editorController.resignFocus()
+            for block in viewModel.articleBlocks {
+                block.controller.resignFocus()
+            }
+            resignComposeKeyboardImmediately()
+        } else if !isQuickReply && viewModel.publishKind == .article {
+            if let blockID = activeArticleBlockID,
+               let block = viewModel.articleBlocks.first(where: { $0.id == blockID && !$0.isImage }) {
+                isInputFocused = true
+                block.controller.focus()
+            } else {
+                isArticleTitleFocused = true
+            }
+        } else {
+            isInputFocused = true
+            editorController.focus()
         }
     }
 
@@ -1174,8 +1206,24 @@ public struct ComposeSheet: View {
     }
 
     private var toolbarStrip: some View {
-        GlassEffectContainer(spacing: 8) {
+        let keyboardActive = isAnyKeyboardEditorFocused
+        let moreTint = themeColor
+        return GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
+                Button {
+                    toggleKeyboardFocus()
+                } label: {
+                    Image(systemName: keyboardActive ? "keyboard.chevron.compact.down" : "keyboard")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .foregroundStyle(keyboardActive ? moreTint : Color.primary)
+                }
+                .buttonStyle(.plain)
+                .contentShape(Circle())
+                .accessibilityLabel(keyboardActive ? "收起键盘" : "展开键盘")
+
                 if allowsImages {
                     PhotosPicker(selection: $photoItems, maxSelectionCount: 9, matching: .images) {
                         Image(systemName: "photo")
@@ -1355,28 +1403,28 @@ public struct ComposeSheet: View {
                     }
                     .buttonStyle(.plain)
                     .contentShape(Capsule())
+                    .popover(isPresented: $showGoodsPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                        ComposeGoodsPickerPopover(
+                            appState: appState,
+                            selectedGoodsURL: viewModel.selectedGoodsURL,
+                            accentColor: moreTint
+                        ) { title, url in
+                            viewModel.selectedGoodsTitle = title
+                            viewModel.selectedGoodsURL = url
+                            showGoodsPickerPopover = false
+                        }
+                        .presentationCompactAdaptation(.popover)
+                    }
+                    .popover(isPresented: $showDyhPickerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                        ComposeDyhPickerPopover(viewModel: viewModel, accentColor: moreTint) { id, title in
+                            viewModel.selectedDyhID = id
+                            viewModel.selectedDyhTitle = title
+                            showDyhPickerPopover = false
+                        }
+                        .presentationCompactAdaptation(.popover)
+                    }
                 }
             }
-        }
-        .popover(isPresented: $showGoodsPickerPopover, attachmentAnchor: .point(.center), arrowEdge: .bottom) {
-            ComposeGoodsPickerPopover(
-                appState: appState,
-                selectedGoodsURL: viewModel.selectedGoodsURL,
-                accentColor: themeColor
-            ) { title, url in
-                viewModel.selectedGoodsTitle = title
-                viewModel.selectedGoodsURL = url
-                showGoodsPickerPopover = false
-            }
-            .presentationCompactAdaptation(.popover)
-        }
-        .popover(isPresented: $showDyhPickerPopover, attachmentAnchor: .point(.center), arrowEdge: .bottom) {
-            ComposeDyhPickerPopover(viewModel: viewModel, accentColor: themeColor) { id, title in
-                viewModel.selectedDyhID = id
-                viewModel.selectedDyhTitle = title
-                showDyhPickerPopover = false
-            }
-            .presentationCompactAdaptation(.popover)
         }
     }
 }
@@ -1577,6 +1625,7 @@ private struct ComposeTargetPickerPopover: View {
     @State private var products: [ProductItem] = []
     @State private var apps: [AppItem] = []
     @State private var isSearching = false
+    @State private var isResolvingSelection = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1632,7 +1681,7 @@ private struct ComposeTargetPickerPopover: View {
 
             ScrollView {
                 LazyVStack(spacing: 6) {
-                    if isSearching {
+                    if isSearching || isResolvingSelection {
                         ProgressView().padding(.vertical, 28)
                     } else if keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text("输入名称搜索\(selectedTab.rawValue)板块")
@@ -1643,9 +1692,10 @@ private struct ComposeTargetPickerPopover: View {
                         switch selectedTab {
                         case .tag:
                             ForEach(topics) { item in
-                                let isPicked = (currentKind == .tag && currentTargetID == item.title)
+                                let resolvedTagID = (!item.id.hasPrefix("topic-") && item.id.allSatisfy(\.isNumber)) ? item.id : item.title
+                                let isPicked = (currentKind == .tag && (currentTargetID == item.id || currentTargetID == item.title))
                                 Button {
-                                    onSelect(.tag, item.title, item.title, item.logo, [], item.allowRate || item.openRate)
+                                    onSelect(.tag, resolvedTagID, item.title, item.logo, [], item.allowRate || item.openRate)
                                 } label: {
                                     HStack {
                                         Text("#\(item.title)#")
@@ -1673,7 +1723,17 @@ private struct ComposeTargetPickerPopover: View {
                             ForEach(products) { item in
                                 let isPicked = (currentKind == .product && currentTargetID == item.id)
                                 Button {
-                                    onSelect(.product, item.id, item.title, item.logo, item.subTabs, item.allowRate)
+                                    Task {
+                                        isResolvingSelection = true
+                                        defer { isResolvingSelection = false }
+                                        let detail = try? await API.productDetail(id: item.id)
+                                        let resolvedID = (detail?.id.isEmpty == false && detail?.id != "0") ? detail!.id : item.id
+                                        let resolvedTitle = (detail?.title.isEmpty == false) ? detail!.title : item.title
+                                        let resolvedLogo = (detail?.logo.isEmpty == false) ? detail!.logo : item.logo
+                                        let resolvedSubTabs = (detail?.subTabs.isEmpty == false) ? detail!.subTabs : item.subTabs
+                                        let resolvedAllowRate = detail?.allowRate ?? item.allowRate
+                                        onSelect(.product, resolvedID, resolvedTitle, resolvedLogo, resolvedSubTabs, resolvedAllowRate)
+                                    }
                                 } label: {
                                     HStack {
                                         Text(item.title)
@@ -1962,9 +2022,9 @@ private struct ComposeErshouPickerPopover: View {
 
             ScrollView {
                 LazyVStack(spacing: 6) {
-                    if viewModel.isLoadingSecondHand && viewModel.secondHandBrands.isEmpty {
+                    if viewModel.isLoadingSecondHand {
                         ProgressView().padding(.vertical, 24)
-                    } else if !viewModel.secondHandProducts.isEmpty {
+                    } else if !viewModel.selectedSecondHandBrandID.isEmpty {
                         Button("← 返回品牌分类") {
                             viewModel.secondHandProducts = []
                             viewModel.selectedSecondHandBrandID = ""
@@ -1974,30 +2034,46 @@ private struct ComposeErshouPickerPopover: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 4)
 
-                        ForEach(viewModel.secondHandProducts) { item in
-                            let isPicked = !viewModel.ershouProductID.isEmpty && viewModel.ershouProductID == item.productID
-                            Button {
-                                onPick(item)
-                            } label: {
-                                HStack {
-                                    Text(item.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(isPicked ? accentColor : Color.primary)
-                                    Spacer()
-                                    if isPicked {
-                                        Image(systemName: "checkmark")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(accentColor)
+                        if viewModel.secondHandProducts.isEmpty {
+                            Text("该分类下暂无可选机型")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 24)
+                        } else {
+                            ForEach(viewModel.secondHandProducts) { item in
+                                let isPicked = item.isCategoryType
+                                    ? (!viewModel.ershouTypeID.isEmpty && viewModel.ershouTypeID == item.typeID)
+                                    : (!viewModel.ershouProductID.isEmpty && viewModel.ershouProductID == item.productID)
+                                Button {
+                                    onPick(item)
+                                } label: {
+                                    HStack {
+                                        Text(item.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(isPicked ? accentColor : Color.primary)
+                                        Spacer()
+                                        if isPicked {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(accentColor)
+                                        }
                                     }
+                                    .padding(10)
+                                    .background(
+                                        isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
                                 }
-                                .padding(10)
-                                .background(
-                                    isPicked ? accentColor.opacity(0.16) : Color(.tertiarySystemFill),
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
+                    } else if viewModel.secondHandBrands.isEmpty {
+                        Text("暂无闲置品牌分类")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
                     } else {
                         ForEach(viewModel.secondHandBrands) { brand in
                             let isPicked = viewModel.selectedSecondHandBrandID == brand.id

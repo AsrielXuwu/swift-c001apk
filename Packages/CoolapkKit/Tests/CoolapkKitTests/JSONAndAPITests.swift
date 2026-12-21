@@ -244,11 +244,23 @@ final class JSONAndAPITests: XCTestCase {
             )
         ))
         XCTAssertEqual(ershouForm["type"], "ershou")
+        XCTAssertEqual(ershouForm["message_title"], "小米15 16+512")
         XCTAssertEqual(ershouForm["product_title"], "小米15 16+512")
+        XCTAssertEqual(ershouForm["productId"], "4062")
         XCTAssertEqual(ershouForm["product_price"], "3599")
         XCTAssertEqual(ershouForm["is_face_deal"], "1")
         XCTAssertEqual(ershouForm["ershou_product_id"], "4062")
         XCTAssertEqual(ershouForm["city"], "上海")
+
+        let productFeedForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
+            kind: .feed,
+            message: "体验不错",
+            targetType: "product_phone",
+            targetID: "4062"
+        ))
+        XCTAssertEqual(productFeedForm["targetType"], "product_phone")
+        XCTAssertEqual(productFeedForm["targetId"], "4062")
+        XCTAssertEqual(productFeedForm["productId"], "4062")
 
         // 6. Answer mode
         let answerForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
@@ -258,5 +270,57 @@ final class JSONAndAPITests: XCTestCase {
         ))
         XCTAssertEqual(answerForm["type"], "answer")
         XCTAssertEqual(answerForm["fid"], "75000001")
+    }
+
+    func testSecondHandAndSearchTargetParsing() throws {
+        let brandJSON = try JSON(data: Data("""
+        {
+          "data": [
+            {
+              "id": 0,
+              "title": "商品类型",
+              "type": "ershouType",
+              "entityType": "ershouBrand",
+              "ershouTypeId": 100,
+              "entities": {
+                "101": { "id": 101, "title": "电脑整机", "entityType": "mainErshouType" },
+                "100": { "id": 100, "title": "手机", "entityType": "mainErshouType" }
+              }
+            },
+            {
+              "id": 1016,
+              "title": "小米",
+              "type": "recommend",
+              "entityType": "ershouBrand",
+              "ershouTypeId": 100
+            }
+          ]
+        }
+        """.utf8))
+        let brands = API.parseSecondHandBrands(from: brandJSON.data.array)
+        XCTAssertEqual(brands.count, 2)
+        XCTAssertTrue(brands[0].isCategoryType)
+        XCTAssertEqual(brands[0].children.map(\.title), ["手机", "电脑整机"])
+        XCTAssertEqual(brands[0].children[0].typeID, "100")
+        XCTAssertEqual(brands[1].id, "1016")
+        XCTAssertEqual(brands[1].typeID, "100")
+
+        let prodJSON = try JSON(data: Data("""
+        {
+          "data": [
+            { "entityType": "card", "entityTemplate": "productGroupTitle", "title": "小米" },
+            { "id": 5754, "title": "小米18", "entityType": "product", "entityTemplate": "ershouProduct" }
+          ]
+        }
+        """.utf8))
+        let prods = API.parseSecondHandProducts(from: prodJSON.data.array)
+        XCTAssertEqual(prods.count, 1)
+        XCTAssertEqual(prods[0].title, "小米18")
+        XCTAssertEqual(prods[0].productID, "5754")
+
+        let apkJSON = try JSON(data: Data("""
+        { "id": 99999, "targetId": 4599, "title": "酷安", "entityType": "apk" }
+        """.utf8))
+        XCTAssertEqual(AppItem(json: apkJSON).id, "4599")
     }
 }

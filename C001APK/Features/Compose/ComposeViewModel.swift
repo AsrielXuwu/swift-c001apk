@@ -140,6 +140,9 @@ public final class ComposeViewModel {
     public var editableDyhs: [DyhItem] = []
     public var isLoadingDyhs = false
     public var recommendConfig: TopicRecommendationConfig?
+    public var hotRecommendedTopics: [String] = []
+    private var didLoadRecommendTopics = false
+    private var cachedKeywordTopics: [String] = []
 
     private var didApplyInitialContext = false
 
@@ -294,14 +297,32 @@ public final class ComposeViewModel {
     }
 
     public func loadRecommendTagsIfNeeded() async {
-        guard recommendConfig == nil else { return }
-        recommendConfig = try? await API.feedRecommendTags()
+        guard !didLoadRecommendTopics else { return }
+        didLoadRecommendTopics = true
+        async let cfgTask: TopicRecommendationConfig? = try? await API.feedRecommendTags()
+        async let hotTask: [TopicItem]? = try? await API.searchTags(keyword: "", page: 1)
+        let (cfg, hot) = await (cfgTask, hotTask)
+        if let cfg {
+            recommendConfig = cfg
+        }
+        if let hot {
+            var seen = Set<String>()
+            hotRecommendedTopics = hot.map { TopicItem.cleanTitle($0.title) }
+                .filter { !$0.isEmpty && seen.insert($0).inserted }
+        }
     }
 
-    public func recommendedTopicSuggestions() -> [String] {
-        guard let config = recommendConfig else { return [] }
-        let excluded = Set(extractHashtags(in: text) + (targetKind == .tag ? [TopicItem.cleanTitle(targetTitle)] : []))
-        let lowerText = text.lowercased()
+    public func recommendedTopicSuggestions(isComposing: Bool = false) -> [String] {
+        let activeSourceText: String
+        if publishKind == .article {
+            let blockText = articleBlocks.filter { !$0.isImage }.map(\.text).joined(separator: "\n")
+            activeSourceText = articleTitle.isEmpty ? blockText : "\(articleTitle)\n\(blockText)"
+        } else {
+            activeSourceText = text
+        }
+
+        let excluded = Set(extractHashtags(in: activeSourceText) + (targetKind == .tag ? [TopicItem.cleanTitle(targetTitle)] : []))
+        let lowerText = activeSourceText.lowercased()
         let nodeType: String
         switch targetKind {
         case .tag: nodeType = "3"
@@ -311,22 +332,42 @@ public final class ComposeViewModel {
         }
         let nodeNameLower = targetTitle.lowercased()
 
+        let matchedKeywordTopics: [String]
+        if isComposing {
+            matchedKeywordTopics = cachedKeywordTopics
+        } else if let config = recommendConfig {
+            var matched: [String] = []
+            var seenMatched = Set<String>()
+            for rule in config.rules {
+                let matchesNode = rule.nodeType == "0"
+                    || (rule.nodeType == nodeType && (rule.nodeName.isEmpty || nodeNameLower.isEmpty || rule.nodeName.lowercased() == nodeNameLower))
+                guard matchesNode else { continue }
+                let trimmedKw = rule.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedKw.isEmpty else { continue }
+                guard lowerText.contains(trimmedKw.lowercased()) else { continue }
+                for topic in rule.topics where seenMatched.insert(topic).inserted {
+                    matched.append(topic)
+                }
+            }
+            cachedKeywordTopics = matched
+            matchedKeywordTopics = matched
+        } else {
+            matchedKeywordTopics = []
+        }
+
         var candidates: [String] = []
         var seen = Set<String>()
 
-        for rule in config.rules {
-            let matchesNode = rule.nodeType == "0"
-                || (rule.nodeType == nodeType && (rule.nodeName.isEmpty || nodeNameLower.isEmpty || rule.nodeName.lowercased() == nodeNameLower))
-            guard matchesNode else { continue }
-            guard !rule.keyword.isEmpty, lowerText.contains(rule.keyword.lowercased()) else { continue }
-            for topic in rule.topics where !excluded.contains(topic) && seen.insert(topic).inserted {
-                candidates.append(topic)
-            }
-        }
-        for topic in config.recommended where !excluded.contains(topic) && seen.insert(topic).inserted {
+        for topic in matchedKeywordTopics where !excluded.contains(topic) && seen.insert(topic).inserted {
             candidates.append(topic)
         }
-        return Array(candidates.prefix(10))
+        for topic in (recommendConfig?.recommended ?? []) where !excluded.contains(topic) && seen.insert(topic).inserted {
+            candidates.append(topic)
+        }
+        for topic in hotRecommendedTopics where !excluded.contains(topic) && seen.insert(topic).inserted {
+            candidates.append(topic)
+        }
+        return Array(candidates.prefix(12))
     }
 
     private func extractHashtags(in input: String) -> [String] {
@@ -365,10 +406,15 @@ public final class ComposeViewModel {
         if !brand.typeID.isEmpty {
             ershouTypeID = brand.typeID
         }
+        if !brand.children.isEmpty {
+            secondHandProducts = brand.children
+            return
+        }
+        secondHandProducts = []
         isLoadingSecondHand = true
         defer { isLoadingSecondHand = false }
         let lookupID = brand.productID.isEmpty ? brand.id : brand.productID
-        secondHandProducts = (try? await API.secondHandProducts(brandID: lookupID)) ?? []
+        secondHandProducts = (try? await API.secondHandProducts(brandID: lookupID, listType: "recommend", page: 1)) ?? []
     }
 
     public func loadEditableDyhsIfNeeded() async {

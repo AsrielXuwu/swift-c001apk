@@ -2030,15 +2030,39 @@ public enum API: Sendable {
             "type": "feed",
             "status": "1",
             "publish_status": status,
-            "is_html_article": "0",
-            "original_type": String(request.originalType),
-            "targetType": targetType,
-            "targetId": targetID,
-            "extra_url": cleanExtraURL,
-            "dyhId": request.dyhID.trimmingCharacters(in: .whitespacesAndNewlines),
+            "location": "",
+            "long_location": "",
+            "latitude": "0.0",
+            "longitude": "0.0",
+            "media_url": "",
+            "media_type": "0",
+            "media_pic": "",
             "message_title": "",
+            "message_brief": "",
+            "extra_title": "",
+            "extra_url": cleanExtraURL,
+            "extra_key": "",
+            "extra_pic": "",
+            "extra_info": "",
             "message_cover": "",
-            "fid": ""
+            "original_type": String(request.originalType),
+            "is_editInDyh": "0",
+            "forwardid": "",
+            "fid": "",
+            "dyhId": request.dyhID.trimmingCharacters(in: .whitespacesAndNewlines),
+            "targetType": targetType,
+            "productId": targetType == "product_phone" ? targetID : "",
+            "targetId": targetID,
+            "location_city": "",
+            "location_country": "",
+            "disallow_reply": "0",
+            "vote_score": "0",
+            "replyWithForward": "0",
+            "media_info": "",
+            "insert_product_media": "0",
+            "is_ks_doc": "0",
+            "goods_list_id": "",
+            "is_html_article": "0"
         ]
 
         if !cleanPictures.isEmpty {
@@ -2098,6 +2122,7 @@ public enum API: Sendable {
                 throw APIError.message("请填写有效的二手价格")
             }
             form["type"] = "ershou"
+            form["message_title"] = pTitle
             form["product_title"] = pTitle
             form["ershou_product_title"] = pTitle
             form["product_price"] = cleanPrice
@@ -2204,11 +2229,39 @@ public enum API: Sendable {
 
     public static func secondHandBrands() async throws -> [SecondHandCategoryItem] {
         let json = try await client.get("/v6/erShou/brandList")
-        let expanded = expandListEntities(from: json.data.array)
+        return parseSecondHandBrands(from: json.data.array)
+    }
+
+    public static func parseSecondHandBrands(from rawItems: [JSON]) -> [SecondHandCategoryItem] {
         var result: [SecondHandCategoryItem] = []
         var seen = Set<String>()
-        for item in expanded {
+        for item in rawItems {
             let eType = item.entityType.string.lowercased()
+            let itemType = item.type.string.lowercased()
+            let parsedTitle = item.title.string.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if itemType == "ershoutype" && item.entities.isObject {
+                let dictChildren = item.entities.dictionary.values
+                    .map { SecondHandCategoryItem(json: $0) }
+                    .filter { !$0.title.isEmpty }
+                    .sorted { (Int($0.id) ?? 0) < (Int($1.id) ?? 0) }
+                if !dictChildren.isEmpty {
+                    let groupTitle = parsedTitle.isEmpty ? "商品类型" : parsedTitle
+                    let typeGroup = SecondHandCategoryItem(
+                        id: "ershouType-\(groupTitle)",
+                        title: groupTitle,
+                        logo: coolapkNormalizedURL(item.logo.string),
+                        typeID: item.ershouTypeId.identifier,
+                        isCategoryType: true,
+                        children: dictChildren
+                    )
+                    if seen.insert(typeGroup.id + "|" + typeGroup.title).inserted {
+                        result.append(typeGroup)
+                    }
+                }
+                continue
+            }
+
             if eType == "card" && !item.entities.array.isEmpty { continue }
             let parsed = SecondHandCategoryItem(json: item)
             guard !parsed.title.isEmpty, seen.insert(parsed.id + "|" + parsed.title).inserted else { continue }
@@ -2217,16 +2270,23 @@ public enum API: Sendable {
         return result
     }
 
-    public static func secondHandProducts(brandID: String, listType: String = "hot", page: Int = 1) async throws -> [SecondHandCategoryItem] {
+    public static func secondHandProducts(brandID: String, listType: String = "recommend", page: Int = 1) async throws -> [SecondHandCategoryItem] {
         let json = try await client.get("/v6/erShou/productList", [
             "id": brandID,
             "listType": listType,
             "page": String(page)
         ])
-        let expanded = expandListEntities(from: json.data.array)
+        return parseSecondHandProducts(from: json.data.array)
+    }
+
+    public static func parseSecondHandProducts(from rawItems: [JSON]) -> [SecondHandCategoryItem] {
+        let expanded = expandListEntities(from: rawItems)
         var result: [SecondHandCategoryItem] = []
         var seen = Set<String>()
         for item in expanded {
+            let eType = item.entityType.string.lowercased()
+            let eTemplate = item.entityTemplate.string.lowercased()
+            if eType == "card" || eTemplate == "productgrouptitle" { continue }
             let parsed = SecondHandCategoryItem(json: item)
             guard !parsed.title.isEmpty, seen.insert(parsed.id + "|" + parsed.title).inserted else { continue }
             result.append(parsed)
@@ -2499,7 +2559,7 @@ public enum API: Sendable {
             }
         }
         let json = try await client.get("/v6/search", query)
-        return json.data.array
+        return expandListEntities(from: json.data.array)
     }
 
     public static func suggestWords(keyword: String) async throws -> [String] {
