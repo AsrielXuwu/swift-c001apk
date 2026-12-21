@@ -2367,61 +2367,6 @@ private struct ComposeErshouPickerPopover: View {
     }
 }
 
-private struct ComposeErshouAgreementSheet: View {
-    let info: SecondHandAgreementInfo
-    let accentColor: Color
-    let isSubmitting: Bool
-    let onCancel: () -> Void
-    let onAgreeAndContinue: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(info.content)
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .lineSpacing(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if let dest = URL(string: info.url),
-                       !info.url.isEmpty,
-                       info.url != "https://www.coolapk.com" {
-                        Link(destination: dest) {
-                            Label("查看协议原文", systemImage: "safari")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(accentColor)
-                        }
-                    }
-                }
-                .padding(16)
-            }
-            .navigationTitle(info.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", action: onCancel)
-                        .disabled(isSubmitting)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        onAgreeAndContinue()
-                    } label: {
-                        if isSubmitting {
-                            ProgressView()
-                        } else {
-                            Text("同意并发布")
-                                .fontWeight(.semibold)
-                        }
-                    }
-                    .disabled(isSubmitting)
-                }
-            }
-        }
-        .tint(accentColor)
-    }
-}
-
 private struct ComposeLocationCityEntry: Identifiable, Hashable {
     let province: String
     let city: String
