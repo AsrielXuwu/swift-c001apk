@@ -425,7 +425,7 @@ final class JSONAndAPITests: XCTestCase {
         XCTAssertEqual(topicErshouForm["ershou_type"], "105")
         XCTAssertEqual(topicErshouForm["targetType"], "tag")
         XCTAssertEqual(topicErshouForm["targetId"], "9988")
-        XCTAssertNil(topicErshouForm["productId"])
+        XCTAssertEqual(topicErshouForm["productId"], "")
         XCTAssertEqual(topicErshouForm["product_config_data"], "{\"extra\":\"包邮,箱说全\",\"purity\":\"成色：9新\"}")
     }
 
