@@ -407,11 +407,11 @@ final class JSONAndAPITests: XCTestCase {
         XCTAssertEqual(ershouForm["product_config_data"], "{\"configTitle\":\"16GB+512GB\",\"ram\":\"16GB\",\"rom\":\"512GB\"}")
         XCTAssertEqual(ershouForm["deal_type"], "0")
 
-        // Preserves topic target when posting generic category second-hand item inside a topic
+        // Preserves tag target when posting generic category second-hand item inside a topic
         let topicErshouForm = try API.buildCreateFeedForm(request: FeedPublishRequest(
             kind: .ershou,
             message: "出相机",
-            targetType: "topic",
+            targetType: "tag",
             targetID: "9988",
             secondHand: FeedSecondHandDraft(
                 productTitle: "索尼A7M4",
@@ -423,7 +423,7 @@ final class JSONAndAPITests: XCTestCase {
         ))
         XCTAssertEqual(topicErshouForm["ershouTypeId"], "105")
         XCTAssertEqual(topicErshouForm["ershou_type"], "105")
-        XCTAssertEqual(topicErshouForm["targetType"], "topic")
+        XCTAssertEqual(topicErshouForm["targetType"], "tag")
         XCTAssertEqual(topicErshouForm["targetId"], "9988")
         XCTAssertNil(topicErshouForm["productId"])
         XCTAssertEqual(topicErshouForm["product_config_data"], "{\"extra\":\"包邮,箱说全\",\"purity\":\"成色：9新\"}")
