@@ -2339,13 +2339,18 @@ public enum API: Sendable {
                 node.category_id.identifier,
                 node.second_category_id.identifier
             ].first { !$0.isEmpty && $0 != "0" } ?? ""
-            guard !rawCatID.isEmpty else { return nil }
+            guard !rawCatID.isEmpty, rawCatID != "0" else { return nil }
+            if !fallbackSecond && title == "热门" { return nil }
             let isSecond = fallbackSecond
                 || urlParams["type"]?.lowercased() == "second_category"
                 || url.lowercased().contains("second_category")
+                || urlParams["isSecondCategory"] == "1"
             let logo = coolapkNormalizedURL(node.logo.string.isEmpty ? node.pic.string : node.logo.string)
+            let nodeID = (fallbackSecond && (urlParams["filterOther"] == "true" || !url.isEmpty))
+                ? "\(rawCatID)-sub-\(title)"
+                : rawCatID
             return SecondHandDigitalCategory(
-                id: rawCatID,
+                id: nodeID,
                 title: title,
                 logo: logo,
                 url: url,
@@ -2375,7 +2380,7 @@ public enum API: Sendable {
                 }
             }
             top.subCategories = subs
-            if seenTop.insert(top.id + "|" + top.title).inserted {
+            if seenTop.insert(top.categoryID + "|" + top.title).inserted {
                 result.append(top)
             }
         }
@@ -2387,29 +2392,49 @@ public enum API: Sendable {
         isSecondCategory: Bool,
         brandID: String = "",
         customURL: String = "",
+        currentTitle: String = "",
         page: Int = 1
     ) async throws -> SecondHandCategoryDetailResult {
         let cleanCat = categoryID.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanBrand = brandID.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedURL = customURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetURL: String
+        var extraParams: [String: String] = [:]
         if !trimmedURL.isEmpty && (trimmedURL.hasPrefix("/") || trimmedURL.hasPrefix("#/")) {
-            targetURL = trimmedURL.hasPrefix("#") ? String(trimmedURL.dropFirst()) : trimmedURL
+            let parsed = parsePageLink(trimmedURL)
+            targetURL = parsed.url.isEmpty ? (trimmedURL.hasPrefix("#") ? String(trimmedURL.dropFirst()) : trimmedURL) : parsed.url
+            extraParams = parsed.extra
         } else if !cleanBrand.isEmpty {
             targetURL = "/product/seriesList?showTab=1&type=brand&id=\(cleanBrand)&category_id=\(cleanCat)&showMode=0"
         } else {
             let listType = isSecondCategory ? "second_category" : "category"
             targetURL = "/product/categoryDetailList?type=\(listType)&id=\(cleanCat)&showMode=0"
         }
-        let items = try await dataListFollowingFlexList(url: targetURL, page: page, extra: [:])
-        return parseSecondHandCategoryDetail(from: items, categoryID: cleanCat)
+        let items = try await dataListFollowingFlexList(url: targetURL, page: page, extra: extraParams)
+        let isSeriesSubpage = extractQueryParams(from: targetURL)["type"]?.lowercased() == "series"
+        return parseSecondHandCategoryDetail(
+            from: items,
+            categoryID: cleanCat,
+            currentBrandID: cleanBrand,
+            currentTitle: currentTitle,
+            includeSeries: !isSeriesSubpage
+        )
     }
 
-    public static func parseSecondHandCategoryDetail(from rawItems: [JSON], categoryID: String) -> SecondHandCategoryDetailResult {
+    public static func parseSecondHandCategoryDetail(
+        from rawItems: [JSON],
+        categoryID: String,
+        currentBrandID: String = "",
+        currentTitle: String = "",
+        includeSeries: Bool = true
+    ) -> SecondHandCategoryDetailResult {
         var brands: [SecondHandCategoryItem] = []
+        var series: [SecondHandCategoryItem] = []
         var products: [SecondHandCategoryItem] = []
         var seenBrands = Set<String>()
+        var seenSeries = Set<String>()
         var seenProducts = Set<String>()
+        let cleanCurrentTitle = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
         func collect(from item: JSON) {
             let eType = item.entityType.string.lowercased()
@@ -2436,11 +2461,44 @@ public enum API: Sendable {
                     let childType = child.entityType.string.lowercased()
                     if childType == "product" {
                         collect(from: child)
-                    } else if eTemplate.contains("icongrid") || params["type"] == "brand" || childURL.contains("seriesList") {
+                    } else if childType == "productseries" || eTemplate == "icontablinkgridcard" {
+                        guard includeSeries else { continue }
+                        let title = child.title.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let seriesID = [params["id"] ?? "", child.id.identifier, child.entityId.identifier]
+                            .first { !$0.isEmpty && $0 != "0" } ?? ""
+                        guard !title.isEmpty, !seriesID.isEmpty, title != "全部" else { continue }
+                        if params["type"]?.lowercased() == "brand" { continue }
+                        if !currentBrandID.isEmpty && seriesID == currentBrandID
+                            && (cleanCurrentTitle.isEmpty || title.caseInsensitiveCompare(cleanCurrentTitle) == .orderedSame) {
+                            continue
+                        }
+                        if !cleanCurrentTitle.isEmpty && title.caseInsensitiveCompare(cleanCurrentTitle) == .orderedSame {
+                            continue
+                        }
+                        let logo = coolapkNormalizedURL(child.logo.string.isEmpty ? child.pic.string : child.logo.string)
+                        let resolvedCat = (params["category_id"] ?? "").isEmpty ? categoryID : (params["category_id"] ?? categoryID)
+                        let seriesItem = SecondHandCategoryItem(
+                            id: seriesID,
+                            title: title,
+                            logo: logo,
+                            url: childURL,
+                            typeID: resolvedCat,
+                            productID: "",
+                            categoryID: resolvedCat,
+                            isSecondCategory: false,
+                            isCategoryType: false
+                        )
+                        if seenSeries.insert(seriesItem.id + "|" + seriesItem.title).inserted {
+                            series.append(seriesItem)
+                        }
+                    } else if eTemplate.contains("icongrid") || params["type"] == "brand" {
+                        if params["type"] == "category" || params["type"] == "second_category" { continue }
                         let title = child.title.string.trimmingCharacters(in: .whitespacesAndNewlines)
                         let brandID = [params["id"] ?? "", child.id.identifier, child.entityId.identifier]
                             .first { !$0.isEmpty && $0 != "0" } ?? ""
                         guard !title.isEmpty, !brandID.isEmpty else { continue }
+                        if !currentBrandID.isEmpty && brandID == currentBrandID { continue }
+                        if !cleanCurrentTitle.isEmpty && title.caseInsensitiveCompare(cleanCurrentTitle) == .orderedSame { continue }
                         let logo = coolapkNormalizedURL(child.logo.string.isEmpty ? child.pic.string : child.logo.string)
                         let resolvedCat = (params["category_id"] ?? "").isEmpty ? categoryID : (params["category_id"] ?? categoryID)
                         let brand = SecondHandCategoryItem(
@@ -2467,7 +2525,7 @@ public enum API: Sendable {
         for item in rawItems {
             collect(from: item)
         }
-        return SecondHandCategoryDetailResult(brands: brands, products: products)
+        return SecondHandCategoryDetailResult(brands: brands, series: series, products: products)
     }
 
     public static func secondHandTypeConfigs(ershouTypeID: String) async throws -> [SecondHandConfigOptionGroup] {

@@ -2384,11 +2384,12 @@ private struct ComposeErshouPickerPopover: View {
     @State private var searchTask: Task<Void, Never>?
 
     @State private var routeStack: [ErshouPickerRoute] = []
-    @State private var detailBrands: [SecondHandCategoryItem] = []
-    @State private var detailProducts: [SecondHandCategoryItem] = []
-    @State private var detailPage = 1
-    @State private var hasMoreDetailProducts = false
-    @State private var isLoadingRoute = false
+    @State private var routeResults: [ErshouPickerRoute: SecondHandCategoryDetailResult] = [:]
+    @State private var brandResults: [String: [SecondHandCategoryItem]] = [:]
+    @State private var routePages: [ErshouPickerRoute: Int] = [:]
+    @State private var routeHasMore: [ErshouPickerRoute: Bool] = [:]
+    @State private var loadingRoutes: Set<ErshouPickerRoute> = []
+    @State private var routeTask: Task<Void, Never>?
     @State private var isResolvingPick = false
 
     private var currentRoute: ErshouPickerRoute? {
@@ -2424,22 +2425,26 @@ private struct ComposeErshouPickerPopover: View {
                 }
             }
 
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    if isResolvingPick {
-                        ProgressView().padding(.vertical, 24)
-                    } else if !cleanSearch.isEmpty {
+            Group {
+                if isResolvingPick {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if !cleanSearch.isEmpty {
+                    pageScrollContainer(id: "search") {
                         searchResultsContent
-                    } else if let route = currentRoute {
+                    }
+                } else if let route = currentRoute {
+                    pageScrollContainer(id: route) {
                         routeContent(route)
-                    } else {
+                    }
+                } else {
+                    pageScrollContainer(id: "root") {
                         rootCatalogContent
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
             }
-            .scrollEdgeEffectHidden(true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .clipped()
         }
         .frame(width: 300, height: maxHeight, alignment: .top)
         .tint(accentColor)
@@ -2448,9 +2453,26 @@ private struct ComposeErshouPickerPopover: View {
         }
         .onDisappear {
             searchTask?.cancel()
+            routeTask?.cancel()
+            loadingRoutes.removeAll()
             routeStack = []
             searchText = ""
         }
+    }
+
+    private func pageScrollContainer<ID: Hashable, Content: View>(
+        id: ID,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 6) {
+                content()
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+        .scrollEdgeEffectHidden(true)
+        .id(id)
     }
 
     private var postSelectConfigHeader: some View {
@@ -2557,28 +2579,30 @@ private struct ComposeErshouPickerPopover: View {
                     .buttonStyle(.plain)
                 }
             }
-            categoryDetailBody(fallbackCategoryID: cat.categoryID)
+            categoryDetailBody(for: route, fallbackCategoryID: cat.categoryID)
 
         case .digitalCategoryDetail(_, let categoryID, _, _, _):
             backRowButton(title: "← 返回上一级")
-            categoryDetailBody(fallbackCategoryID: categoryID)
+            categoryDetailBody(for: route, fallbackCategoryID: categoryID)
 
         case .ershouBrand(let brand):
+            let products = brandResults[brand.id] ?? []
+            let isLoading = loadingRoutes.contains(route)
             backRowButton(title: "← 返回上一级")
-            if isLoadingRoute && detailProducts.isEmpty {
+            if isLoading && products.isEmpty {
                 ProgressView().padding(.vertical, 24)
-            } else if detailProducts.isEmpty {
+            } else if products.isEmpty {
                 Text("该品牌下暂无可选机型")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
             } else {
-                ForEach(detailProducts) { item in
+                ForEach(products) { item in
                     selectableItemRow(item, fallbackCategoryID: brand.typeID)
                 }
-                if hasMoreDetailProducts {
-                    loadMoreButton
+                if routeHasMore[route] == true {
+                    loadMoreButton(for: route)
                 }
             }
 
@@ -2669,13 +2693,19 @@ private struct ComposeErshouPickerPopover: View {
     }
 
     @ViewBuilder
-    private func categoryDetailBody(fallbackCategoryID: String) -> some View {
-        if isLoadingRoute && detailBrands.isEmpty && detailProducts.isEmpty {
+    private func categoryDetailBody(for route: ErshouPickerRoute, fallbackCategoryID: String) -> some View {
+        let cached = routeResults[route]
+        let brands = cached?.brands ?? []
+        let series = cached?.series ?? []
+        let products = cached?.products ?? []
+        let isLoading = loadingRoutes.contains(route)
+
+        if isLoading && brands.isEmpty && series.isEmpty && products.isEmpty {
             ProgressView().padding(.vertical, 24)
         } else {
-            if !detailBrands.isEmpty {
+            if !brands.isEmpty {
                 sectionHeader("品牌筛选")
-                ForEach(detailBrands) { brand in
+                ForEach(brands) { brand in
                     Button {
                         pushRoute(.digitalCategoryDetail(
                             title: brand.title,
@@ -2691,15 +2721,33 @@ private struct ComposeErshouPickerPopover: View {
                 }
             }
 
-            if !detailProducts.isEmpty {
+            if !series.isEmpty {
+                sectionHeader("系列筛选")
+                ForEach(series) { ser in
+                    Button {
+                        pushRoute(.digitalCategoryDetail(
+                            title: ser.title,
+                            categoryID: ser.categoryID.isEmpty ? fallbackCategoryID : ser.categoryID,
+                            isSecondCategory: false,
+                            brandID: ser.id,
+                            customURL: ser.url
+                        ))
+                    } label: {
+                        navigationRowLabel(title: ser.title, subtitle: "", isHighlighted: false)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !products.isEmpty {
                 sectionHeader("型号列表")
-                ForEach(detailProducts) { item in
+                ForEach(products) { item in
                     selectableItemRow(item, fallbackCategoryID: fallbackCategoryID)
                 }
-                if hasMoreDetailProducts {
-                    loadMoreButton
+                if routeHasMore[route] == true {
+                    loadMoreButton(for: route)
                 }
-            } else if !isLoadingRoute && detailBrands.isEmpty {
+            } else if !isLoading && brands.isEmpty && series.isEmpty {
                 Text("该分类下暂无可选机型")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -2709,15 +2757,16 @@ private struct ComposeErshouPickerPopover: View {
         }
     }
 
-    private var loadMoreButton: some View {
-        Button {
-            loadNextRoutePage()
+    private func loadMoreButton(for route: ErshouPickerRoute) -> some View {
+        let isLoading = loadingRoutes.contains(route)
+        return Button {
+            loadNextRoutePage(for: route)
         } label: {
             HStack(spacing: 6) {
-                if isLoadingRoute {
+                if isLoading {
                     ProgressView().controlSize(.small)
                 }
-                Text(isLoadingRoute ? "加载中…" : "加载更多机型")
+                Text(isLoading ? "加载中…" : "加载更多机型")
                     .font(.caption.weight(.semibold))
             }
             .foregroundStyle(accentColor)
@@ -2726,7 +2775,7 @@ private struct ComposeErshouPickerPopover: View {
             .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .disabled(isLoadingRoute)
+        .disabled(isLoading)
     }
 
     private func backRowButton(title: String) -> some View {
@@ -2812,72 +2861,88 @@ private struct ComposeErshouPickerPopover: View {
     }
 
     private func pushRoute(_ route: ErshouPickerRoute) {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            routeStack.append(route)
+        routeTask?.cancel()
+        routeStack.append(route)
+        if !hasCachedData(for: route) {
+            loadRouteData(route, page: 1)
         }
-        loadRouteData(route, page: 1)
     }
 
     private func popRoute() {
         guard !routeStack.isEmpty else { return }
-        withAnimation(.easeInOut(duration: 0.2)) {
-            _ = routeStack.popLast()
-        }
-        if let top = routeStack.last {
+        routeTask?.cancel()
+        _ = routeStack.popLast()
+        if let top = routeStack.last, !hasCachedData(for: top) {
             loadRouteData(top, page: 1)
-        } else {
-            detailBrands = []
-            detailProducts = []
-            hasMoreDetailProducts = false
+        }
+    }
+
+    private func hasCachedData(for route: ErshouPickerRoute) -> Bool {
+        switch route {
+        case .digitalCategory, .digitalCategoryDetail:
+            return routeResults[route] != nil
+        case .ershouBrand(let brand):
+            return brandResults[brand.id] != nil
+        case .postSelectConfig:
+            return true
         }
     }
 
     private func loadRouteData(_ route: ErshouPickerRoute, page: Int) {
         if case .postSelectConfig = route { return }
-        if page == 1 {
-            detailBrands = []
-            detailProducts = []
-            detailPage = 1
-            hasMoreDetailProducts = false
-        }
-        isLoadingRoute = true
-        Task {
-            defer { isLoadingRoute = false }
+        routeTask?.cancel()
+        loadingRoutes.insert(route)
+        routeTask = Task {
+            defer { loadingRoutes.remove(route) }
             switch route {
             case .digitalCategory(let cat):
                 let res = try? await API.secondHandCategoryDetail(
                     categoryID: cat.categoryID,
                     isSecondCategory: cat.isSecondCategory,
                     customURL: cat.url,
+                    currentTitle: cat.title,
                     page: page
                 )
-                guard routeStack.last == route else { return }
-                if page == 1 {
-                    detailBrands = res?.brands ?? []
-                    detailProducts = res?.products ?? []
-                } else {
-                    detailProducts.append(contentsOf: res?.products ?? [])
+                guard !Task.isCancelled else { return }
+                let incoming = res ?? SecondHandCategoryDetailResult()
+                withAnimation(.easeOut(duration: 0.14)) {
+                    if page == 1 || routeResults[route] == nil {
+                        routeResults[route] = incoming
+                    } else if var existing = routeResults[route] {
+                        var seen = Set(existing.products.map(\.productID))
+                        for item in incoming.products where seen.insert(item.productID).inserted {
+                            existing.products.append(item)
+                        }
+                        routeResults[route] = existing
+                    }
+                    routePages[route] = page
+                    routeHasMore[route] = !incoming.products.isEmpty
                 }
-                detailPage = page
-                hasMoreDetailProducts = !(res?.products.isEmpty ?? true)
 
-            case .digitalCategoryDetail(_, let categoryID, let isSecondCategory, let brandID, let customURL):
+            case .digitalCategoryDetail(let title, let categoryID, let isSecondCategory, let brandID, let customURL):
                 let res = try? await API.secondHandCategoryDetail(
                     categoryID: categoryID,
                     isSecondCategory: isSecondCategory,
                     brandID: brandID,
                     customURL: customURL,
+                    currentTitle: title,
                     page: page
                 )
-                guard routeStack.last == route else { return }
-                if page == 1 {
-                    detailBrands = res?.brands ?? []
-                    detailProducts = res?.products ?? []
-                } else {
-                    detailProducts.append(contentsOf: res?.products ?? [])
+                guard !Task.isCancelled else { return }
+                let incoming = res ?? SecondHandCategoryDetailResult()
+                withAnimation(.easeOut(duration: 0.14)) {
+                    if page == 1 || routeResults[route] == nil {
+                        routeResults[route] = incoming
+                    } else if var existing = routeResults[route] {
+                        var seen = Set(existing.products.map(\.productID))
+                        for item in incoming.products where seen.insert(item.productID).inserted {
+                            existing.products.append(item)
+                        }
+                        routeResults[route] = existing
+                    }
+                    routePages[route] = page
+                    routeHasMore[route] = !incoming.products.isEmpty
                 }
-                detailPage = page
-                hasMoreDetailProducts = !(res?.products.isEmpty ?? true)
 
             case .ershouBrand(let brand):
                 let lookupID = brand.productID.isEmpty ? brand.id : brand.productID
@@ -2887,14 +2952,21 @@ private struct ComposeErshouPickerPopover: View {
                 } else {
                     items = (try? await API.secondHandProducts(brandID: lookupID, listType: "recommend", page: page)) ?? []
                 }
-                guard routeStack.last == route else { return }
-                if page == 1 {
-                    detailProducts = items
-                } else {
-                    detailProducts.append(contentsOf: items)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.14)) {
+                    if page == 1 || brandResults[brand.id] == nil {
+                        brandResults[brand.id] = items
+                    } else {
+                        var existing = brandResults[brand.id] ?? []
+                        var seen = Set(existing.map(\.id))
+                        for item in items where seen.insert(item.id).inserted {
+                            existing.append(item)
+                        }
+                        brandResults[brand.id] = existing
+                    }
+                    routePages[route] = page
+                    routeHasMore[route] = brand.children.isEmpty && !items.isEmpty
                 }
-                detailPage = page
-                hasMoreDetailProducts = brand.children.isEmpty && !items.isEmpty
 
             case .postSelectConfig:
                 break
@@ -2902,9 +2974,10 @@ private struct ComposeErshouPickerPopover: View {
         }
     }
 
-    private func loadNextRoutePage() {
-        guard let route = currentRoute, !isLoadingRoute else { return }
-        loadRouteData(route, page: detailPage + 1)
+    private func loadNextRoutePage(for route: ErshouPickerRoute) {
+        guard !loadingRoutes.contains(route) else { return }
+        let nextPage = (routePages[route] ?? 1) + 1
+        loadRouteData(route, page: nextPage)
     }
 
     private func triggerProductSearch(_ query: String) {

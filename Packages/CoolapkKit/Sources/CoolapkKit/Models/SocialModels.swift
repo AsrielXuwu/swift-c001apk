@@ -1787,10 +1787,16 @@ public struct SecondHandDigitalCategory: Identifiable, Hashable, Sendable {
 
 public struct SecondHandCategoryDetailResult: Hashable, Sendable {
     public var brands: [SecondHandCategoryItem]
+    public var series: [SecondHandCategoryItem]
     public var products: [SecondHandCategoryItem]
 
-    public init(brands: [SecondHandCategoryItem] = [], products: [SecondHandCategoryItem] = []) {
+    public init(
+        brands: [SecondHandCategoryItem] = [],
+        series: [SecondHandCategoryItem] = [],
+        products: [SecondHandCategoryItem] = []
+    ) {
         self.brands = brands
+        self.series = series
         self.products = products
     }
 }

@@ -454,24 +454,34 @@ final class JSONAndAPITests: XCTestCase {
         XCTAssertEqual(variant.rom, "1TB")
         XCTAssertEqual(variant.serializedConfigDataJSON(), "{\"configTitle\":\"24GB+1TB\",\"ram\":\"24GB\",\"rom\":\"1TB\"}")
 
-        // 2. /v6/product/categoryList parsing
+        // 2. /v6/product/categoryList parsing (skips id=0 "热门" and deduplicates "其他")
         let catListJSON = try JSON(data: Data("""
         {
           "data": [
+            {
+              "id": 0,
+              "title": "热门",
+              "url": "/product/categoryDetailList?type=category&id=0&showMode=0"
+            },
             {
               "id": 1000,
               "title": "手机",
               "url": "/product/categoryDetailList?type=category&id=1000&showMode=0"
             },
             {
-              "id": 1008,
-              "title": "摄影",
-              "url": "/product/categoryDetailList?type=category&id=1008",
+              "id": 1005,
+              "title": "穿戴设备",
+              "url": "/product/categoryDetailList?type=category&id=1005",
               "secondCategoryRows": [
                 {
-                  "id": 1037,
-                  "title": "相机",
-                  "url": "/product/categoryDetailList?type=second_category&id=1037"
+                  "id": 1042,
+                  "title": "手表",
+                  "url": "/page?url=%2Fproduct%2FcategoryDetailList%3Ftype%3Dcategory%26id%3D1042%26isSecondCategory%3D1%26showMode%3D0"
+                },
+                {
+                  "id": 1005,
+                  "title": "其他",
+                  "url": "/page?url=%2Fproduct%2FcategoryDetailList%3Ftype%3Dcategory%26id%3D1005%26filterOther%3Dtrue%26showMode%3D0"
                 }
               ]
             }
@@ -482,11 +492,13 @@ final class JSONAndAPITests: XCTestCase {
         XCTAssertEqual(cats.count, 2)
         XCTAssertEqual(cats[0].categoryID, "1000")
         XCTAssertFalse(cats[0].isSecondCategory)
-        XCTAssertEqual(cats[1].subCategories.count, 1)
-        XCTAssertEqual(cats[1].subCategories[0].categoryID, "1037")
+        XCTAssertEqual(cats[1].subCategories.count, 2)
+        XCTAssertEqual(cats[1].subCategories[0].categoryID, "1042")
         XCTAssertTrue(cats[1].subCategories[0].isSecondCategory)
+        XCTAssertEqual(cats[1].subCategories[1].categoryID, "1005")
+        XCTAssertNotEqual(cats[1].subCategories[1].id, cats[1].id)
 
-        // 3. /product/categoryDetailList brand + product parsing
+        // 3. /product/categoryDetailList brand + product parsing, and seriesList separation
         let detailJSON = try JSON(data: Data("""
         {
           "data": [
@@ -511,11 +523,57 @@ final class JSONAndAPITests: XCTestCase {
         """.utf8))
         let parsedDetail = API.parseSecondHandCategoryDetail(from: detailJSON.data.array, categoryID: "1000")
         XCTAssertEqual(parsedDetail.brands.count, 1)
+        XCTAssertTrue(parsedDetail.series.isEmpty)
         XCTAssertEqual(parsedDetail.brands[0].id, "1016")
         XCTAssertEqual(parsedDetail.brands[0].categoryID, "1000")
         XCTAssertEqual(parsedDetail.products.count, 1)
         XCTAssertEqual(parsedDetail.products[0].productID, "3254")
         XCTAssertEqual(parsedDetail.products[0].typeID, "1000")
+
+        let brandSeriesJSON = try JSON(data: Data("""
+        {
+          "data": [
+            {
+              "entityType": "card",
+              "entityTemplate": "iconTabLinkGridCard",
+              "entities": [
+                {
+                  "id": 0,
+                  "title": "全部",
+                  "entityType": "productSeries",
+                  "url": "/page?url=%2Fproduct%2FseriesList%3Ftype%3Dbrand%26id%3D1016%26category_id%3D1000"
+                },
+                {
+                  "id": 1016,
+                  "title": "小米",
+                  "entityType": "productSeries",
+                  "url": "/page?url=%2Fproduct%2FseriesList%3Ftype%3Dseries%26id%3D1016%26category_id%3D1000"
+                },
+                {
+                  "id": 1141,
+                  "title": "MIX系列",
+                  "entityType": "productSeries",
+                  "url": "/page?url=%2Fproduct%2FseriesList%3Ftype%3Dseries%26id%3D1141%26category_id%3D1000"
+                }
+              ]
+            },
+            {
+              "entityType": "product",
+              "id": 5754,
+              "title": "小米18"
+            }
+          ]
+        }
+        """.utf8))
+        let parsedBrandSeries = API.parseSecondHandCategoryDetail(
+            from: brandSeriesJSON.data.array,
+            categoryID: "1000",
+            currentBrandID: "1016",
+            currentTitle: "小米"
+        )
+        XCTAssertTrue(parsedBrandSeries.brands.isEmpty)
+        XCTAssertEqual(parsedBrandSeries.series.map(\.title), ["MIX系列"])
+        XCTAssertEqual(parsedBrandSeries.products.count, 1)
 
         // 4. /v6/erShou/config parsing (`option` & `data`)
         let cfgOptionsJSON = try JSON(data: Data("""
