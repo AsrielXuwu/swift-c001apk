@@ -1135,7 +1135,7 @@ public struct ComposeSheet: View {
             }
 
             HStack(spacing: 8) {
-                TextField("交易链接（闲鱼/转转等，可选）", text: $viewModel.ershouLinkURL)
+                TextField("闲鱼/交易猫链接（必填，可粘贴分享口令）", text: $viewModel.ershouLinkURL)
                     .keyboardType(.URL)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)

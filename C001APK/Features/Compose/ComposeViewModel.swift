@@ -807,6 +807,12 @@ public final class ComposeViewModel {
                     appState.showToast("请选择发布位置")
                     return false
                 }
+                let normalizedLink = API.normalizedSecondHandTradeURL(from: ershouLinkURL)
+                if normalizedLink.isEmpty {
+                    appState.showToast("请填写商品的闲鱼/交易猫链接")
+                    return false
+                }
+                ershouLinkURL = normalizedLink
             case .answer:
                 if trimmed.isEmpty && pickedImages.isEmpty {
                     appState.showToast("请输入回答内容")
@@ -937,11 +943,11 @@ public final class ComposeViewModel {
                             productTitle: ershouProductTitle.trimmingCharacters(in: .whitespacesAndNewlines),
                             price: normalizedPrice,
                             isFaceDeal: ershouIsFaceDeal,
-                            dealType: ershouIsFaceDeal ? 2 : ershouDealType,
+                            dealType: ershouDealType,
                             ershouTypeID: resolvedTypeID,
                             ershouProductID: resolvedPID,
                             productConfigData: ershouConfigData,
-                            linkURL: ershouLinkURL,
+                            linkURL: API.normalizedSecondHandTradeURL(from: ershouLinkURL),
                             city: ershouCity,
                             province: ershouProvince,
                             location: ershouLocation,

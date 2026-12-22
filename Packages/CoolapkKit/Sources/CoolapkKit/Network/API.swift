@@ -2124,11 +2124,15 @@ public enum API: Sendable {
             form["type"] = "ershou"
             form["message_title"] = pTitle
             form["product_title"] = pTitle
+            form["productTitle"] = pTitle
             form["ershou_product_title"] = pTitle
             form["product_price"] = cleanPrice
+            form["productPrice"] = cleanPrice
             form["ershou_price"] = cleanPrice
             form["is_face_deal"] = s.isFaceDeal ? "1" : "0"
+            form["isFaceDeal"] = s.isFaceDeal ? "1" : "0"
             form["deal_type"] = String(s.dealType)
+            form["dealType"] = String(s.dealType)
             let resolvedProductID = !s.ershouProductID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? s.ershouProductID.trimmingCharacters(in: .whitespacesAndNewlines)
                 : (targetType == "product_phone" ? targetID : "")
@@ -2137,6 +2141,9 @@ public enum API: Sendable {
             guard !resolvedErshouTypeID.isEmpty else {
                 throw APIError.message("请选择商品类型")
             }
+            let cleanConfigData = s.productConfigData.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalizedLink = normalizedSecondHandTradeURL(from: s.linkURL)
+            let resolvedLinkSource = secondHandLinkSource(for: normalizedLink)
             // Coolapk `/v6/feed/createFeed` and `/v6/erShou/config` validate `ershouTypeId` (camelCase),
             // while serialized ershou feed records store `ershou_type_id` / `ershou_product_id`.
             form["ershouTypeId"] = resolvedErshouTypeID
@@ -2144,8 +2151,19 @@ public enum API: Sendable {
             form["ershou_type"] = resolvedErshouTypeID
             form["ershouProductId"] = resolvedProductID
             form["ershou_product_id"] = resolvedProductID
-            form["product_config_data"] = s.productConfigData.trimmingCharacters(in: .whitespacesAndNewlines)
-            form["link_url"] = s.linkURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            form["product_config_data"] = cleanConfigData
+            form["productConfigData"] = cleanConfigData
+            form["link_url"] = normalizedLink
+            form["linkUrl"] = normalizedLink
+            form["link"] = normalizedLink
+            form["ershou_link"] = normalizedLink
+            form["ershouLink"] = normalizedLink
+            form["is_link"] = normalizedLink.isEmpty ? "0" : "1"
+            form["isLink"] = normalizedLink.isEmpty ? "0" : "1"
+            if !resolvedLinkSource.isEmpty {
+                form["link_source"] = resolvedLinkSource
+                form["linkSource"] = resolvedLinkSource
+            }
 
             let rawCity = s.city.trimmingCharacters(in: .whitespacesAndNewlines)
             let rawProvince = s.province.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2459,6 +2477,37 @@ public enum API: Sendable {
         return parseSecondHandTypeConfigs(from: json.data.array)
     }
 
+    public static func normalizedSecondHandTradeURL(from raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let trailingSet = CharacterSet(charactersIn: ".,;)]}>\"'」】")
+        let pattern = #"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+"#
+        if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+           let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)),
+           let range = Range(match.range, in: trimmed) {
+            return String(trimmed[range]).trimmingCharacters(in: trailingSet)
+        }
+        return coolapkNormalizedGoodsURL(trimmed).trimmingCharacters(in: trailingSet)
+    }
+
+    public static func secondHandLinkSource(for url: String) -> String {
+        let lower = url.lowercased()
+        guard !lower.isEmpty else { return "" }
+        if lower.contains("tb.cn")
+            || lower.contains("taobao.com")
+            || lower.contains("goofish.com")
+            || lower.contains("idlefish") {
+            return "闲鱼"
+        }
+        if lower.contains("jiaoyimao.com") || lower.contains("jymall.com") {
+            return "交易猫"
+        }
+        if lower.contains("zhuanzhuan.com") || lower.contains("58.com") {
+            return "转转"
+        }
+        return ""
+    }
+
     public static func parseSecondHandTypeConfigs(from rawItems: [JSON]) -> [SecondHandConfigOptionGroup] {
         var groups: [SecondHandConfigOptionGroup] = []
         var seen = Set<String>()
@@ -2466,6 +2515,8 @@ public enum API: Sendable {
             let key = item.key.string.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = item.title.string.trimmingCharacters(in: .whitespacesAndNewlines)
             let rawOptions: [String] = {
+                let optArr = item.option.array.map { $0.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                if !optArr.isEmpty { return optArr }
                 let arr = item.data.array.map { $0.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                 if !arr.isEmpty { return arr }
                 return (item.dictionary["value"]?.array ?? []).map { $0.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }

@@ -251,7 +251,16 @@ final class JSONAndAPITests: XCTestCase {
         XCTAssertEqual(ershouForm["productId"], "4062")
         XCTAssertEqual(ershouForm["product_price"], "3599")
         XCTAssertEqual(ershouForm["is_face_deal"], "1")
+        XCTAssertEqual(ershouForm["isFaceDeal"], "1")
+        XCTAssertEqual(ershouForm["dealType"], "2")
         XCTAssertEqual(ershouForm["ershou_product_id"], "4062")
+        XCTAssertEqual(ershouForm["link_url"], "https://h5.m.goofish.com/item?id=123")
+        XCTAssertEqual(ershouForm["linkUrl"], "https://h5.m.goofish.com/item?id=123")
+        XCTAssertEqual(ershouForm["link"], "https://h5.m.goofish.com/item?id=123")
+        XCTAssertEqual(ershouForm["is_link"], "1")
+        XCTAssertEqual(ershouForm["isLink"], "1")
+        XCTAssertEqual(ershouForm["link_source"], "闲鱼")
+        XCTAssertEqual(ershouForm["linkSource"], "闲鱼")
         XCTAssertEqual(ershouForm["city"], "上海")
         XCTAssertEqual(ershouForm["province"], "上海")
         XCTAssertEqual(ershouForm["location"], "上海市")
@@ -508,11 +517,11 @@ final class JSONAndAPITests: XCTestCase {
         XCTAssertEqual(parsedDetail.products[0].productID, "3254")
         XCTAssertEqual(parsedDetail.products[0].typeID, "1000")
 
-        // 4. /v6/erShou/config parsing
+        // 4. /v6/erShou/config parsing (`option` & `data`)
         let cfgOptionsJSON = try JSON(data: Data("""
         {
           "data": [
-            { "key": "purity", "title": "成色", "checkBox": 1, "data": ["全新未拆封", "95新", "9新"] },
+            { "key": "purity", "title": "成色", "checkBox": 1, "option": ["全新", "99新", "95新", "9新"] },
             { "key": "extra", "title": "选填项", "checkBox": 0, "data": ["包邮", "有发票", "无拆修"] }
           ]
         }
@@ -521,8 +530,14 @@ final class JSONAndAPITests: XCTestCase {
         XCTAssertEqual(groups.count, 2)
         XCTAssertEqual(groups[0].key, "purity")
         XCTAssertTrue(groups[0].isSingleSelect)
-        XCTAssertEqual(groups[0].options, ["全新未拆封", "95新", "9新"])
+        XCTAssertEqual(groups[0].options, ["全新", "99新", "95新", "9新"])
         XCTAssertEqual(groups[1].key, "extra")
         XCTAssertFalse(groups[1].isSingleSelect)
+
+        // 5. Xianyu / Jiaoyimao share snippet URL extraction & source detection
+        let extracted = API.normalizedSecondHandTradeURL(from: "【闲鱼】https://m.tb.cn/h.jDVA6Pu?tk=tqct6pmHVOm 「我在闲鱼发布了【小米15】」")
+        XCTAssertEqual(extracted, "https://m.tb.cn/h.jDVA6Pu?tk=tqct6pmHVOm")
+        XCTAssertEqual(API.secondHandLinkSource(for: extracted), "闲鱼")
+        XCTAssertEqual(API.secondHandLinkSource(for: "https://m.jiaoyimao.com/goods/123"), "交易猫")
     }
 }
